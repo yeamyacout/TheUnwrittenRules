@@ -2,15 +2,9 @@
 
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
-#include "Engine/LocalPlayer.h"
+#include "Components/SceneComponent.h"
 #include "Engine/World.h"
-#include "EnhancedInputComponent.h"
-#include "EnhancedInputSubsystems.h"
 #include "GameFramework/CharacterMovementComponent.h"
-#include "GameFramework/PlayerController.h"
-#include "InputAction.h"
-#include "InputMappingContext.h"
-#include "InputModifiers.h"
 
 AUWInvestigatorCharacter::AUWInvestigatorCharacter()
 {
@@ -24,119 +18,43 @@ AUWInvestigatorCharacter::AUWInvestigatorCharacter()
 	Movement->GetNavAgentPropertiesRef().bCanCrouch = true;
 	Movement->SetCrouchedHalfHeight(54.f);
 	Movement->MaxWalkSpeedCrouched = 115.f;
-	Movement->MaxWalkSpeed = WalkSpeed;
 	Movement->MaxStepHeight = 35.f;
 
+	StanceRoot = CreateDefaultSubobject<USceneComponent>(TEXT("StanceRoot"));
+	StanceRoot->SetupAttachment(GetCapsuleComponent());
 	FirstPersonCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("FirstPersonCamera"));
-	FirstPersonCamera->SetupAttachment(GetCapsuleComponent());
+	FirstPersonCamera->SetupAttachment(StanceRoot);
 	FirstPersonCamera->SetRelativeLocation(FVector(0, 0, BaseEyeHeight));
 	FirstPersonCamera->bUsePawnControlRotation = true;
 	FirstPersonCamera->SetFieldOfView(90.f);
 }
 
-void AUWInvestigatorCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
+void AUWInvestigatorCharacter::PostInitializeComponents()
 {
-	Super::SetupPlayerInputComponent(PlayerInputComponent);
-	UEnhancedInputComponent* Input = CastChecked<UEnhancedInputComponent>(PlayerInputComponent);
-
-	// Per-pawn mappings keep the prototype playable without requiring authored input assets.
-	ExplorationContext = NewObject<UInputMappingContext>(this);
-	UInputAction* MoveAction = NewObject<UInputAction>(ExplorationContext);
-	MoveAction->ValueType = EInputActionValueType::Axis2D;
-	MoveAction->AccumulationBehavior = EInputActionAccumulationBehavior::Cumulative;
-	auto MapDirection = [this, MoveAction](FKey Key, bool bForwardAxis, bool bNegative)
-	{
-		auto& Mapping = ExplorationContext->MapKey(MoveAction, Key);
-		if (bNegative)
-		{
-			Mapping.Modifiers.Add(NewObject<UInputModifierNegate>(ExplorationContext));
-		}
-		if (bForwardAxis)
-		{
-			Mapping.Modifiers.Add(NewObject<UInputModifierSwizzleAxis>(ExplorationContext));
-		}
-	};
-	MapDirection(EKeys::W, true, false);
-	MapDirection(EKeys::S, true, true);
-	MapDirection(EKeys::A, false, true);
-	MapDirection(EKeys::D, false, false);
-	Input->BindAction(MoveAction, ETriggerEvent::Triggered, this, &ThisClass::Move);
-
-	UInputAction* LookAction = NewObject<UInputAction>(ExplorationContext);
-	LookAction->ValueType = EInputActionValueType::Axis2D;
-	ExplorationContext->MapKey(LookAction, EKeys::Mouse2D);
-	Input->BindAction(LookAction, ETriggerEvent::Triggered, this, &ThisClass::Look);
-
-	auto MapButton = [this](const FKey Key)
-	{
-		UInputAction* Action = NewObject<UInputAction>(ExplorationContext);
-		ExplorationContext->MapKey(Action, Key);
-		return Action;
-	};
-	UInputAction* Sprint = MapButton(EKeys::LeftShift);
-	UInputAction* Duck = MapButton(EKeys::LeftControl);
-	Input->BindAction(Sprint, ETriggerEvent::Started, this, &ThisClass::SetSprintHeld, true);
-	Input->BindAction(Duck, ETriggerEvent::Started, this, &ThisClass::SetCrouchHeld, true);
-	for (const ETriggerEvent Release : {ETriggerEvent::Completed, ETriggerEvent::Canceled})
-	{
-		Input->BindAction(Sprint, Release, this, &ThisClass::SetSprintHeld, false);
-		Input->BindAction(Duck, Release, this, &ThisClass::SetCrouchHeld, false);
-	}
-	Input->BindAction(MapButton(EKeys::SpaceBar), ETriggerEvent::Started, this, &ThisClass::StartVault);
-}
-
-void AUWInvestigatorCharacter::PawnClientRestart()
-{
-	RemoveExplorationContext();
-	Super::PawnClientRestart();
-	const APlayerController* PC = Cast<APlayerController>(GetController());
-	if (ULocalPlayer* LocalPlayer = PC ? PC->GetLocalPlayer() : nullptr)
-	{
-		BoundSubsystem = LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>();
-		if (BoundSubsystem.IsValid() && ExplorationContext)
-		{
-			BoundSubsystem->AddMappingContext(ExplorationContext, 0);
-		}
-	}
-}
-
-void AUWInvestigatorCharacter::RemoveExplorationContext()
-{
-	if (BoundSubsystem.IsValid() && ExplorationContext)
-	{
-		BoundSubsystem->RemoveMappingContext(ExplorationContext);
-	}
-	BoundSubsystem.Reset();
-	bSprintHeld = false;
-	UnCrouch();
+	Super::PostInitializeComponents();
+	GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
 }
 
 void AUWInvestigatorCharacter::UnPossessed()
 {
-	RemoveExplorationContext();
+	bSprintHeld = false;
+	bSprinting = false;
+	UnCrouch();
 	Super::UnPossessed();
 }
 
-void AUWInvestigatorCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
-{
-	RemoveExplorationContext();
-	Super::EndPlay(EndPlayReason);
-}
-
-void AUWInvestigatorCharacter::Move(const FInputActionValue& Value)
+void AUWInvestigatorCharacter::MoveInvestigator(FVector2D Axis)
 {
 	if (bVaulting)
 	{
 		return;
 	}
-	const FVector2D Axis = Value.Get<FVector2D>();
 	AddMovementInput(GetActorForwardVector(), Axis.Y);
 	AddMovementInput(GetActorRightVector(), Axis.X);
 }
 
-void AUWInvestigatorCharacter::Look(const FInputActionValue& Value)
+void AUWInvestigatorCharacter::LookAround(FVector2D Axis)
 {
-	const FVector2D Axis = Value.Get<FVector2D>();
 	AddControllerYawInput(Axis.X * MouseSensitivity);
 	AddControllerPitchInput(Axis.Y * MouseSensitivity);
 }
@@ -166,13 +84,14 @@ void AUWInvestigatorCharacter::Tick(float DeltaSeconds)
 void AUWInvestigatorCharacter::OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
 {
 	Super::OnStartCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
-	FirstPersonCamera->SetRelativeLocation(FVector(0, 0, GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() - 12.f));
+	// The capsule already moved its center down. Offset only the pivot, preserving BP camera edits.
+	StanceRoot->SetRelativeLocation(FVector(0, 0, -HalfHeightAdjust));
 }
 
 void AUWInvestigatorCharacter::OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
 {
 	Super::OnEndCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
-	FirstPersonCamera->SetRelativeLocation(FVector(0, 0, BaseEyeHeight));
+	StanceRoot->SetRelativeLocation(FVector::ZeroVector);
 }
 
 void AUWInvestigatorCharacter::UpdateStamina(float DeltaSeconds)

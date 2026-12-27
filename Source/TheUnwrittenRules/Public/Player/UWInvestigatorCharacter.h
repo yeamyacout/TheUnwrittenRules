@@ -5,11 +5,9 @@
 #include "UWInvestigatorCharacter.generated.h"
 
 class UCameraComponent;
-class UEnhancedInputLocalPlayerSubsystem;
-class UInputMappingContext;
-struct FInputActionValue;
+class USceneComponent;
 
-UCLASS(Blueprintable)
+UCLASS(Abstract, Blueprintable)
 class THEUNWRITTENRULES_API AUWInvestigatorCharacter : public ACharacter
 {
 	GENERATED_BODY()
@@ -38,12 +36,22 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
 	virtual void OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
-	virtual void PawnClientRestart() override;
+	virtual void PostInitializeComponents() override;
 	virtual void UnPossessed() override;
 
 protected:
-	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
-	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	// BP_Investigator routes the Enhanced Input events to these intent handlers.
+	UFUNCTION(BlueprintCallable, Category="Investigator|Input")
+	void MoveInvestigator(FVector2D Axis);
+
+	UFUNCTION(BlueprintCallable, Category="Investigator|Input")
+	void LookAround(FVector2D Axis);
+
+	UFUNCTION(BlueprintCallable, Category="Investigator|Input")
+	void SetCrouchHeld(bool bHeld);
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Investigator|View")
+	TObjectPtr<USceneComponent> StanceRoot;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Investigator|View")
 	TObjectPtr<UCameraComponent> FirstPersonCamera;
@@ -82,19 +90,8 @@ protected:
 	float VaultDuration = 0.65f;
 
 private:
-	void SetCrouchHeld(bool bHeld);
-	void StartVault() { TryVault(); }
 	void AdvanceVault(float DeltaSeconds);
 	void UpdateStamina(float DeltaSeconds);
-	void Move(const FInputActionValue& Value);
-	void Look(const FInputActionValue& Value);
-	void RemoveExplorationContext();
-
-	UPROPERTY(Transient)
-	TObjectPtr<UInputMappingContext> ExplorationContext;
-
-	TWeakObjectPtr<UEnhancedInputLocalPlayerSubsystem> BoundSubsystem;
-
 	float Stamina = 1.f;
 	float RecoveryRemaining = 0.f;
 	bool bSprintHeld = false;
