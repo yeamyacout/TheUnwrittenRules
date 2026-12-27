@@ -10,12 +10,13 @@ public class TheUnwrittenRules : ModuleRules
 	
 		PublicDependencyModuleNames.AddRange(new[]
 		{
-			"Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "PoseSearch", "Chooser"
+			"Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "PoseSearch", "Chooser",
+			"GameplayAbilities", "GameplayTags", "GameplayTasks"
 		});
 
 		PrivateDependencyModuleNames.AddRange(new[]
 		{
-			"AnimGraphRuntime", "BlendStack", "AnimationWarpingRuntime", "GameplayTags", "MotionWarping"
+			"AnimGraphRuntime", "BlendStack", "AnimationWarpingRuntime", "MotionWarping"
 		});
 		// Pose Search derived-data readiness is only queried in editor builds.
 		if (Target.bBuildEditor)

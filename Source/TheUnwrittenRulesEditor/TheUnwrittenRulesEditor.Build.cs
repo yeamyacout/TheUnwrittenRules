@@ -9,7 +9,7 @@ public class TheUnwrittenRulesEditor : ModuleRules
 		{
 			"Core", "CoreUObject", "Engine", "TheUnwrittenRules", "AssetRegistry",
 			"AnimationBlueprintLibrary", "IKRig", "UnrealEd", "PoseSearch", "AnimGraphRuntime", "AnimationWarpingRuntime",
-			"Chooser", "GameplayTags"
+			"Chooser", "GameplayTags", "GameplayAbilities", "GameplayTasks"
 		});
 	}
 }

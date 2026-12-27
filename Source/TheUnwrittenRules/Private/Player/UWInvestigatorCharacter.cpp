@@ -7,6 +7,7 @@
 #include "Engine/CollisionProfile.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "Player/UWInvestigatorAnimInstance.h"
 
 AUWInvestigatorCharacter::AUWInvestigatorCharacter()
@@ -58,6 +59,19 @@ void AUWInvestigatorCharacter::PostInitializeComponents()
 		FirstPersonMesh->HideBoneByName(TEXT("neck_01"), PBO_None);
 	}
 	GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
+}
+
+void AUWInvestigatorCharacter::MarkConsumed()
+{
+	bConsumed = true;
+	DisableInput(Cast<APlayerController>(GetController()));
+	ConsumeMovementInputVector();
+	bSprintHeld = bSprinting = false;
+	// A vault advances in character Tick, independently of the movement component.
+	SetActorTickEnabled(false);
+	GetCharacterMovement()->StopMovementImmediately();
+	GetCharacterMovement()->DisableMovement();
+	SetActorEnableCollision(false);
 }
 
 void AUWInvestigatorCharacter::UnPossessed()

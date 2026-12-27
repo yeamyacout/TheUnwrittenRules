@@ -49,6 +49,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Investigator|Movement")
 	bool TryVault();
 
+	UFUNCTION(BlueprintPure, Category="Investigator")
+	bool IsConsumed() const { return bConsumed; }
+
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
 	virtual void OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
@@ -118,6 +121,10 @@ protected:
 	float VaultLookDown = 21.f;
 
 private:
+	friend class AUWGameMode;
+	void MarkConsumed();
+	bool bConsumed = false;
+
 	void AdvanceVault(float DeltaSeconds);
 	void UpdateStamina(float DeltaSeconds);
 	void UpdateStance(float DeltaSeconds);
