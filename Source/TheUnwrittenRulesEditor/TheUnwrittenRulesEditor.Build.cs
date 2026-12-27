@@ -8,7 +8,8 @@ public class TheUnwrittenRulesEditor : ModuleRules
 		PrivateDependencyModuleNames.AddRange(new[]
 		{
 			"Core", "CoreUObject", "Engine", "TheUnwrittenRules", "AssetRegistry",
-			"AnimationBlueprintLibrary", "IKRig", "UnrealEd"
+			"AnimationBlueprintLibrary", "IKRig", "UnrealEd", "PoseSearch", "AnimGraphRuntime", "AnimationWarpingRuntime",
+			"Chooser", "GameplayTags"
 		});
 	}
 }

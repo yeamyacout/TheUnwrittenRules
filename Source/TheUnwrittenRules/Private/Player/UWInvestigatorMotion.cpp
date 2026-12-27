@@ -1,0 +1,279 @@
+#include "Player/UWInvestigatorMotion.h"
+
+#include "Animation/AnimClassInterface.h"
+#include "Chooser.h"
+#include "ChooserPropertyAccess.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Misc/PackageName.h"
+#include "Player/UWInvestigatorAnimInstance.h"
+#include "Player/UWInvestigatorCharacter.h"
+#include "PoseSearch/AnimNode_MotionMatching.h"
+#include "PoseSearch/PoseSearchDatabase.h"
+#include "UObject/UnrealType.h"
+#if WITH_EDITOR
+#include "PoseSearch/PoseSearchDerivedData.h"
+#endif
+
+bool FUWMotionQuery::Choose(const UChooserTable* Table, TArray<TObjectPtr<UPoseSearchDatabase>>& Out) const
+{
+	check(IsInGameThread());
+	Out.Reset();
+	if (!IsValid(Table) || Table->ResultType != EObjectChooserResultType::ObjectResult)
+	{
+		return false;
+	}
+
+	const auto Parameters = Table->GetContextData();
+	const auto* Input = Parameters.Num() == 1 ? Parameters[0].GetPtr<FContextObjectTypeStruct>() : nullptr;
+	if (!Input || Input->Struct != StaticStruct() || Input->Direction != EContextObjectDirection::Read)
+	{
+		return false;
+	}
+
+	FUWMotionQuery Query = *this;
+	FChooserEvaluationContext Context;
+	Context.AddStructParam(Query);
+	using FStatus = FObjectChooserBase::EIteratorStatus;
+	UChooserTable::EvaluateChooser(Context, Table,
+		FObjectChooserBase::FObjectChooserIteratorCallback::CreateLambda([&Out](UObject* Candidate)
+		{
+			UPoseSearchDatabase* Database = Cast<UPoseSearchDatabase>(Candidate);
+			if (!IsValid(Database))
+			{
+				return FStatus::Failed;
+			}
+			Out.AddUnique(Database);
+			return FStatus::Continue;
+		}));
+	return !Out.IsEmpty();
+}
+
+void UUWInvestigatorAnimInstance::InitializeMatching()
+{
+	bMatchingActive = false;
+	MatchingNode = nullptr;
+	LoadedChooser = nullptr;
+	SearchDatabase = nullptr;
+	Candidates.Reset();
+	History.Samples.Reset();
+	Trajectory.Samples.Reset();
+	LastIntent = FVector::ZeroVector;
+	PhaseRemaining = FallSpeed = ExitWindow = FootPlacementAlpha = 0.f;
+	bWasVaulting = false;
+	MotionQuery = {};
+	MatchedPose = {};
+	if (!bEnableMotionMatching || MotionChooser.IsNull() ||
+		!FPackageName::DoesPackageExist(MotionChooser.ToSoftObjectPath().GetLongPackageName()))
+	{
+		return;
+	}
+
+	// Resolve the node on this instance. Never mutate the AnimBP CDO or a shared database.
+	if (const auto* Class = IAnimClassInterface::GetFromClass(GetClass()))
+	{
+		for (FStructProperty* Property : Class->GetAnimNodeProperties())
+		{
+			if (Property && Property->Struct == FAnimNode_MotionMatching::StaticStruct())
+			{
+				MatchingNode = Property;
+				LoadedChooser = MotionChooser.LoadSynchronous();
+				break;
+			}
+		}
+	}
+}
+
+FUWMotionQuery UUWInvestigatorAnimInstance::ClassifyMotion(const AUWInvestigatorCharacter& Player, float DeltaSeconds)
+{
+	using EGait = EUWMotionGait;
+	using EPhase = EUWMotionPhase;
+	const auto* Movement = Player.GetCharacterMovement();
+	const FVector Velocity = Player.GetVelocity();
+	const float Yaw = Player.GetActorRotation().Yaw;
+	const bool bLow = Player.bIsCrouched;
+	// Keyboard reversals pass through zero speed while acceleration stays held.
+	// Preserve the pivot across that instant, but let a real release brake immediately.
+	const FVector Acceleration = Movement->GetCurrentAcceleration().GetSafeNormal2D();
+	const bool bReversing = !LastIntent.IsNearlyZero() && LastIntent.Dot(Acceleration) < 0.0;
+	const bool bPivoting = MotionQuery.Phase == EPhase::Pivot && PhaseRemaining > 0.f;
+	const FVector Intent = Velocity.SizeSquared2D() > 4.0 || bReversing || bPivoting
+		? Acceleration : FVector::ZeroVector;
+	const bool bMoving = !Intent.IsNearlyZero();
+	const bool bRun = Player.HasSprintIntent();
+	PhaseRemaining = FMath::Max(0.f, PhaseRemaining - DeltaSeconds);
+	ExitWindow = FMath::Max(0.f, ExitWindow - DeltaSeconds);
+
+	FUWMotionQuery Next;
+	Next.bCrouched = bLow;
+	Next.Gait = bMoving ? (bRun ? EGait::Run : EGait::Walk) : EGait::Idle;
+	if (Movement->IsFalling())
+	{
+		FallSpeed = FMath::Max(FallSpeed, float(-Velocity.Z));
+		if (FallSpeed > FallThreshold)
+		{
+			Next.Gait = EGait::Idle;
+			Next.Phase = EPhase::Fall;
+			PhaseRemaining = 0.f;
+			Next.bCrouched = false;
+			LastIntent = FVector::ZeroVector;
+			return Next;
+		}
+		return MotionQuery;
+	}
+
+	const bool bChangedStance = bLow != MotionQuery.bCrouched;
+	if (bChangedStance)
+	{
+		PhaseRemaining = 0.f;
+	}
+	if (FallSpeed > LandingThreshold && !bLow)
+	{
+		Next.Phase = FallSpeed > HardLandingThreshold ? EPhase::HardLand : EPhase::Land;
+		PhaseRemaining = Next.Phase == EPhase::HardLand ? TransitionWindows.HardLand : TransitionWindows.Land;
+	}
+	else if (bMoving && ExitWindow > 0.f && !bLow && Intent.Dot(Player.GetActorForwardVector()) > 0.65)
+	{
+		Next.Phase = EPhase::ExitVault;
+		PhaseRemaining = TransitionWindows.ExitVault;
+		ExitWindow = 0.f;
+	}
+	else if (bMoving && !LastIntent.IsNearlyZero()
+		&& LastIntent.Dot(Intent) < FMath::Cos(FMath::DegreesToRadians(PivotThreshold)))
+	{
+		Next.Phase = EPhase::Pivot;
+		PhaseRemaining = bLow ? TransitionWindows.CrouchPivot : TransitionWindows.Pivot;
+	}
+	else if (bMoving && LastIntent.IsNearlyZero())
+	{
+		Next.Phase = EPhase::Start;
+		PhaseRemaining = bLow ? TransitionWindows.CrouchStart : TransitionWindows.Start;
+	}
+	else if (!bMoving && !LastIntent.IsNearlyZero())
+	{
+		Next.Gait = bLow || MotionQuery.Gait != EGait::Run ? EGait::Walk : EGait::Run;
+		Next.Phase = EPhase::Stop;
+		PhaseRemaining = Next.Gait == EGait::Run ? TransitionWindows.RunStop : TransitionWindows.Stop;
+	}
+	else if (PhaseRemaining > 0.f)
+	{
+		Next = MotionQuery;
+		if (bMoving)
+		{
+			Next.Gait = bRun ? EGait::Run : EGait::Walk;
+		}
+	}
+	else if (bMoving)
+	{
+		Next.Phase = EPhase::Move;
+	}
+	else if (FMath::Abs(FRotator::NormalizeAxis(Yaw - RestYaw)) >= TurnThreshold)
+	{
+		Next.Phase = EPhase::Turn;
+		RestYaw = Yaw;
+		PhaseRemaining = TransitionWindows.Turn;
+	}
+	if (bMoving || bChangedStance)
+	{
+		RestYaw = Yaw;
+	}
+	FallSpeed = 0.f;
+	LastIntent = Intent;
+	return Next;
+}
+
+void UUWInvestigatorAnimInstance::UpdateMatching(const AUWInvestigatorCharacter& Player, float DeltaSeconds)
+{
+	if (!LoadedChooser || !MatchingNode.Get() || DeltaSeconds <= UE_SMALL_NUMBER)
+	{
+		return;
+	}
+
+	const FVector Position = Player.GetActorLocation();
+	const bool bVaulting = Player.IsVaulting();
+	const bool bReset = History.Samples.IsEmpty() || bWasVaulting != bVaulting
+		|| FVector::DistSquared(LastLocation, Position) > FMath::Square(150.0) || DeltaSeconds > 0.25f;
+	if (bReset)
+	{
+		History.Samples.Reset();
+		LastDesiredYaw = Player.GetViewRotation().Yaw;
+		RestYaw = Player.GetActorRotation().Yaw;
+		LastIntent = FVector::ZeroVector;
+		PhaseRemaining = FallSpeed = 0.f;
+		ExitWindow = bWasVaulting && !bVaulting ? TransitionWindows.ExitInputWindow : 0.f;
+	}
+	bWasVaulting = bVaulting;
+	LastLocation = Position;
+
+	// History and prediction straddle all sample offsets in the Dense CMC schemas.
+	UPoseSearchTrajectoryLibrary::PoseSearchGenerateTransformTrajectory(this, Prediction, DeltaSeconds,
+		History, LastDesiredYaw, Trajectory, 0.04f, 12, 0.1f, 8);
+
+	const FUWMotionQuery Next = bVaulting ? FUWMotionQuery{} : ClassifyMotion(Player, DeltaSeconds);
+	if (Candidates.IsEmpty() || MotionQuery != Next)
+	{
+		MotionQuery = Next;
+		MotionQuery.Choose(LoadedChooser, Candidates);
+	}
+
+	using EPhase = EUWMotionPhase;
+	if (MotionQuery.Phase == EPhase::Move)
+	{
+		MatchingRate = MotionQuery.bCrouched ? CrouchedRate : LocomotionRate;
+		MatchingRate.Min = FMath::Clamp(MatchingRate.Min, 0.2f, 3.f);
+		MatchingRate.Max = FMath::Clamp(MatchingRate.Max, MatchingRate.Min, 3.f);
+	}
+	else
+	{
+		// A stop, planted turn or landing must finish even when the capsule is stationary.
+		MatchingRate = FFloatInterval(1.f, 1.f);
+	}
+	const bool bGrounded = !bVaulting && Player.GetCharacterMovement()->IsMovingOnGround();
+	FootPlacementAlpha = FMath::FInterpConstantTo(FootPlacementAlpha, bGrounded ? 1.f : 0.f, DeltaSeconds, 10.f);
+
+	auto* Node = MatchingNode.Get()->ContainerPtrToValuePtr<FAnimNode_MotionMatching>(this);
+	bMatchingActive = !Candidates.IsEmpty() && !Trajectory.Samples.IsEmpty();
+	for (const UPoseSearchDatabase* DB : Candidates)
+	{
+		if (!DB || !DB->Schema)
+		{
+			bMatchingActive = false;
+			break;
+		}
+#if WITH_EDITOR
+		// The first editor launch can be building derived data. Do not block gameplay on DDC.
+		using namespace UE::PoseSearch;
+		if (FAsyncPoseSearchDatabasesManagement::RequestAsyncBuildIndex(DB,
+			ERequestAsyncBuildFlag::ContinueRequest) != EAsyncBuildIndexResult::Success)
+		{
+			bMatchingActive = false;
+		}
+#endif
+	}
+	const auto Interrupt = bReset ? EPoseSearchInterruptMode::ForceInterruptAndInvalidateContinuingPose
+		: EPoseSearchInterruptMode::InterruptOnDatabaseChange;
+	SearchDatabase = bMatchingActive ? Candidates[0].Get() : nullptr;
+	if (bMatchingActive && Candidates.Num() > 1)
+	{
+		Node->SetDatabasesToSearch(ObjectPtrDecay(Candidates), Interrupt);
+	}
+	else
+	{
+		// With a single result the AnimGraph's Database pin is the source of truth.
+		Node->ResetDatabasesToSearch(Interrupt);
+	}
+}
+
+void UUWInvestigatorAnimInstance::NativePostEvaluateAnimation()
+{
+	Super::NativePostEvaluateAnimation();
+	// Read the selected animation only after the parallel graph has completed.
+	if (bMatchingActive && MatchingNode.Get() && VaultAlpha < 1.f)
+	{
+		const auto* Node = MatchingNode.Get()->ContainerPtrToValuePtr<FAnimNode_MotionMatching>(this);
+		MatchedPose = Node->GetMotionMatchingState().SearchResult;
+	}
+	else
+	{
+		MatchedPose = {};
+	}
+}

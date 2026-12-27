@@ -2,12 +2,17 @@
 
 #include "CoreMinimal.h"
 #include "Animation/AnimInstance.h"
+#include "Animation/TrajectoryTypes.h"
 #include "Curves/CurveVector.h"
+#include "Player/UWInvestigatorMotion.h"
+#include "PoseSearch/PoseSearchResult.h"
+#include "PoseSearch/PoseSearchTrajectoryLibrary.h"
 #include "Engine/DataAsset.h"
 #include "UWInvestigatorAnimInstance.generated.h"
 
 class UAnimSequence;
 class UBlendSpace;
+class AUWInvestigatorCharacter;
 
 /** A compatible set of in-place clips. Both Blend Spaces use direction in degrees on X. */
 UCLASS(BlueprintType)
@@ -68,6 +73,62 @@ class THEUNWRITTENRULES_API UUWInvestigatorAnimInstance : public UAnimInstance
 public:
 	virtual void NativeInitializeAnimation() override;
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
+	virtual void NativePostEvaluateAnimation() override;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Motion Matching")
+	bool bEnableMotionMatching = true;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Motion Matching")
+	TSoftObjectPtr<UChooserTable> MotionChooser;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Motion Matching")
+	FPoseSearchTrajectoryData Prediction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Motion Matching")
+	FUWMotionWindows TransitionWindows;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Motion Matching", meta=(ClampMin="0", Units="cm/s"))
+	float FallThreshold = 130.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Motion Matching", meta=(ClampMin="0", Units="cm/s"))
+	float LandingThreshold = 190.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Motion Matching", meta=(ClampMin="0", Units="cm/s"))
+	float HardLandingThreshold = 620.f;
+
+	// Wider limits for slow crouch-walking than for walking and running.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Motion Matching")
+	FFloatInterval LocomotionRate = FFloatInterval(0.75f, 1.65f);
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Motion Matching")
+	FFloatInterval CrouchedRate = FFloatInterval(0.4f, 1.1f);
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Motion Matching", meta=(ClampMin="10", ClampMax="80", Units="deg"))
+	float TurnThreshold = 32.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Motion Matching", meta=(ClampMin="30", ClampMax="175", Units="deg"))
+	float PivotThreshold = 65.f;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Motion Matching")
+	FUWMotionQuery MotionQuery;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Motion Matching")
+	TObjectPtr<UPoseSearchDatabase> SearchDatabase;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Motion Matching")
+	FTransformTrajectory Trajectory;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Motion Matching")
+	FFloatInterval MatchingRate = FFloatInterval(1.f, 1.f);
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Motion Matching")
+	bool bMatchingActive = false;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Motion Matching")
+	float FootPlacementAlpha = 0.f;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Motion Matching")
+	FPoseSearchBlueprintResult MatchedPose;
 
 	// Assign the template set and the optional, locally licensed set in ABP_Investigator.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Animation")
@@ -111,6 +172,28 @@ public:
 
 	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Animation")
 	float VaultSeconds = 0.f;
+
+private:
+	void InitializeMatching();
+	void UpdateMatching(const AUWInvestigatorCharacter& Player, float DeltaSeconds);
+	FUWMotionQuery ClassifyMotion(const AUWInvestigatorCharacter& Player, float DeltaSeconds);
+
+	UPROPERTY(Transient)
+	TObjectPtr<UChooserTable> LoadedChooser;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UPoseSearchDatabase>> Candidates;
+
+	TFieldPath<FStructProperty> MatchingNode;
+	FTransformTrajectory History;
+	FVector LastLocation = FVector::ZeroVector;
+	FVector LastIntent = FVector::ZeroVector;
+	float LastDesiredYaw = 0.f;
+	float RestYaw = 0.f;
+	float PhaseRemaining = 0.f;
+	float FallSpeed = 0.f;
+	float ExitWindow = 0.f;
+	bool bWasVaulting = false;
 };
 
 /** Attenuates the template's standing spine correction for already folded poses. */

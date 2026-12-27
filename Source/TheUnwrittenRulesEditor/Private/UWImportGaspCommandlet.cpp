@@ -3,8 +3,10 @@
 #include "AnimPose.h"
 #include "Animation/AnimData/IAnimationDataController.h"
 #include "InvestigatorBlendSpaces.h"
+#include "InvestigatorPoseSearch.h"
 #include "Misc/Paths.h"
 #include "Player/UWInvestigatorAnimInstance.h"
+#include "PoseSearch/PoseSearchAnimNotifies.h"
 #include "Retargeter/IKRetargetProcessor.h"
 #include "Retargeter/IKRetargeter.h"
 
@@ -13,6 +15,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogUWImport, Log, All);
 namespace UW::Animation
 {
 	const FString OutputPath = TEXT("/Game/TheUnwrittenRules/Player/Animations/LocalGASP/");
+	const FString MatchingPath = OutputPath + TEXT("MotionMatching/");
 	const FString SourceRoot = TEXT("/Game/Characters/UEFN_Mannequin/");
 	const FString RigRoot = TEXT("/Game/Characters/UE5_Mannequins/");
 
@@ -125,9 +128,9 @@ namespace UW::Animation
 			return Processor.IsInitialized();
 		}
 
-		UAnimSequence* Import(const FString& Clip, float DesiredSpeed = 0.f, bool bVault = false)
+		UAnimSequence* Import(const FString& Clip, float DesiredSpeed = 0.f, bool bVault = false, UAnimSequence* MatchingClip = nullptr)
 		{
-			UAnimSequence* Input = Load<UAnimSequence>(SourceRoot + TEXT("Animations/") + Clip);
+			UAnimSequence* Input = MatchingClip ? MatchingClip : Load<UAnimSequence>(SourceRoot + TEXT("Animations/") + Clip);
 			if (!Input || Input->GetNumberOfSampledKeys() < 2 || Input->GetSkeleton() != Source->GetSkeleton())
 			{
 				UE_LOG(LogUWImport, Error, TEXT("Missing or incompatible GASP clip: %s"), *Clip);
@@ -172,6 +175,9 @@ namespace UW::Animation
 				for (int32 Bone = 0; Bone < SourcePose.Num(); ++Bone)
 				{
 					SourcePose[Bone] = UAnimPoseExtensions::GetBonePose(Pose, From.BoneNames[Bone], EAnimPoseSpaces::World);
+					// Component-space translations already include inherited scale. The IK
+					// processor requires unit scale, just like UE's batch retarget operation.
+					SourcePose[Bone].SetScale3D(FVector::OneVector);
 				}
 				Processor.ApplySourceScaleToPose(SourcePose);
 				Processor.UpdateOpsFromAnimSequence(Input, Index * Rate.AsInterval());
@@ -206,8 +212,12 @@ namespace UW::Animation
 					}
 					RecordVaultKey(Index, Last, Travel, Head - FirstHead);
 				}
-				// CMC and the swept vault path are the only sources of world displacement.
-				Local[0] = Manny->GetRefSkeleton().GetRefBonePose()[0];
+				// Pose Search indexes the original trajectory. Only the legacy Blend Spaces
+				// and the collision-clocked hurdle need their root removed at import.
+				if (!MatchingClip)
+				{
+					Local[0] = Manny->GetRefSkeleton().GetRefBonePose()[0];
+				}
 				for (int32 Bone = 0; Bone < Tracks.Num(); ++Bone)
 				{
 					FRawAnimSequenceTrack& Track = Tracks[Bone];
@@ -218,9 +228,20 @@ namespace UW::Animation
 				}
 			}
 
-			UAnimSequence* Output = NewAsset<UAnimSequence>(OutputPath + Input->GetName());
+			UAnimSequence* Output = NewAsset<UAnimSequence>(MatchingClip ? Clip : OutputPath + Input->GetName());
 			Output->SetSkeleton(Manny->GetSkeleton());
 			Output->SetPreviewMesh(Manny);
+			if (MatchingClip)
+			{
+				Output->bEnableRootMotion = true;
+				// Many transitions start metres away from the takeoff origin. Keep the
+				// trajectory for the index but leave the moving body at the capsule.
+				Output->RootMotionRootLock = ERootMotionRootLock::RefPose;
+				// The indexer samples the root track separately from the component pose.
+				// Lock that pose as well, or its world-space velocity is counted twice.
+				Output->bForceRootLock = true;
+				Output->bLoop = Input->bLoop;
+			}
 			const double Speed = Stride.Speed(Travel, Input->GetPlayLength());
 			if (DesiredSpeed > 0.f && Speed > 1.0)
 			{
@@ -246,6 +267,29 @@ namespace UW::Animation
 					}
 				}
 				Controller.NotifyPopulated();
+			}
+			if (MatchingClip)
+			{
+				// Preserve search windows / costs, but never inherit the sample's BranchIn
+				// references, gameplay notifies, or links to the source sequence.
+				for (const FAnimNotifyEvent& Event : Input->Notifies)
+				{
+					const auto* State = Cast<UAnimNotifyState_PoseSearchBase>(Event.NotifyStateClass);
+					if (!State || State->IsA<UAnimNotifyState_PoseSearchBranchIn>())
+					{
+						continue;
+					}
+					FAnimNotifyEvent& Copy = Output->Notifies.AddDefaulted_GetRef();
+					Copy.NotifyStateClass = DuplicateObject<UAnimNotifyState>(State, Output);
+					Copy.NotifyName = Event.NotifyName;
+					Copy.Link(Output, Event.GetTime());
+					Copy.EndLink.Link(Output, Event.EndLink.GetTime());
+					Copy.SetDuration(Event.GetDuration());
+					Copy.TriggerTimeOffset = Event.TriggerTimeOffset;
+					Copy.EndTriggerTimeOffset = Event.EndTriggerTimeOffset;
+					Copy.Guid = FGuid::NewGuid();
+				}
+				Output->RefreshCacheData();
 			}
 			return Save(Output) ? Output : nullptr;
 		}
@@ -292,6 +336,107 @@ namespace UW::Animation
 			return Motion->IsComplete() && Save(Motion);
 		}
 	};
+
+	bool BuildMatching(FMotionImporter& Importer, const FString& Chooser)
+	{
+		const FString DataRoot = MatchingPath + TEXT("Search/");
+		if (IFileManager::Get().DirectoryExists(*FPackageName::LongPackageNameToFilename(DataRoot)))
+		{
+			UE_LOG(LogUWImport, Error, TEXT("Incomplete search data. Move LocalGASP/MotionMatching/Search out of Content first."));
+			return false;
+		}
+
+		TMap<FString, UAnimSequence*> Clips;
+		TMap<const UPoseSearchSchema*, UPoseSearchSchema*> Schemas;
+		TArray<UPoseSearchDatabase*> Databases;
+		auto* Normalization = NewAsset<UPoseSearchNormalizationSet>(DataRoot + TEXT("PSN_Investigator"));
+		for (const auto& Group : Groups)
+		{
+			const FString SourceDB = SourceRoot + TEXT("Animations/MotionMatchingData/Databases/Dense/PSD_Dense_") + Group.Name;
+			const auto* Original = Load<UPoseSearchDatabase>(SourceDB);
+			if (!Original || !Original->Schema)
+			{
+				UE_LOG(LogUWImport, Error, TEXT("Missing sample database %s"), *SourceDB);
+				return false;
+			}
+			auto*& Schema = Schemas.FindOrAdd(Original->Schema.Get());
+			if (!Schema)
+			{
+				Schema = RetargetSchema(Original->Schema, Importer.Manny->GetSkeleton(), DataRoot + Original->Schema->GetName());
+				if (!Schema)
+				{
+					UE_LOG(LogUWImport, Error, TEXT("Could not adapt %s"), *Original->Schema->GetName());
+					return false;
+				}
+			}
+
+			auto* Database = NewAsset<UPoseSearchDatabase>(DataRoot + TEXT("PSD_") + Group.Name);
+			Database->Schema = Schema;
+			Database->PreviewMesh = Importer.Manny;
+			ConfigureDatabase(Database, Original);
+			Databases.Add(Database);
+
+			for (int32 Id = 0; Id < Original->GetNumAnimationAssets(); ++Id)
+			{
+				const auto* Entry = Original->GetDatabaseAnimationAsset(Id);
+				auto* Source = Cast<UAnimSequence>(Entry->AnimAsset);
+				if (!Source || Entry->MirrorOption != EPoseSearchMirrorOption::UnmirroredOnly)
+				{
+					UE_LOG(LogUWImport, Error, TEXT("Unexpected source entry %s [%d]"), Group.Name, Id);
+					return false;
+				}
+				if (!Entry->IsEnabled() || (Group.Phase == EUWMotionPhase::Fall && !Source->GetName().EndsWith(TEXT("Loop_Fall"))))
+				{
+					continue;
+				}
+				const FString Package = MatchingPath + TEXT("Clips/") + Source->GetName();
+				UAnimSequence*& Motion = Clips.FindOrAdd(Package);
+				if (!Motion)
+				{
+					Motion = FPackageName::DoesPackageExist(Package) ? Load<UAnimSequence>(Package)
+						: Importer.Import(Package, 0.f, false, Source);
+				}
+				if (!Motion || !Motion->bEnableRootMotion || !Motion->bForceRootLock
+					|| Motion->RootMotionRootLock != ERootMotionRootLock::RefPose
+					|| Motion->GetSkeleton() != Importer.Manny->GetSkeleton()
+					|| Motion->GetNumberOfSampledKeys() != Source->GetNumberOfSampledKeys())
+				{
+					UE_LOG(LogUWImport, Error, TEXT("Invalid motion %s"), *Package);
+					return false;
+				}
+				FPoseSearchDatabaseAnimationAsset Local;
+				Local.AnimAsset = Motion;
+				Local.bDisableReselection = Entry->IsDisableReselection();
+				Local.SamplingRange = Entry->SamplingRange;
+				Database->AddAnimationAsset(Local);
+			}
+			UE_LOG(LogUWImport, Display, TEXT("Retargeted through %s (%d unique clips)"), Group.Name, Clips.Num());
+		}
+
+		// Normalize only against the retargeted set. No source package may be required at play time.
+		for (auto* Database : Databases)
+		{
+			Database->NormalizationSet = Normalization;
+			Normalization->Databases.Add(Database);
+		}
+		FAssetCompilingManager::Get().FinishAllCompilation();
+		if (!Save(Normalization))
+		{
+			return false;
+		}
+		for (auto* Database : Databases)
+		{
+			if (!Save(Database) || !VerifyIndex(Database)
+				|| (Database->GetName().EndsWith(TEXT("_Loops")) && !HasConsistentVelocity(Database)))
+			{
+				UE_LOG(LogUWImport, Error, TEXT("Invalid index for %s"), *Database->GetName());
+				return false;
+			}
+			UE_LOG(LogUWImport, Display, TEXT("Indexed %s: %d entries, %d poses, %d dimensions"), *Database->GetName(),
+				Database->GetNumAnimationAssets(), Database->GetSearchIndex().GetNumPoses(), Database->Schema->SchemaCardinality);
+		}
+		return PublishChooser(Chooser, Databases);
+	}
 }
 
 UUWImportGaspCommandlet::UUWImportGaspCommandlet()
@@ -317,27 +462,38 @@ int32 UUWImportGaspCommandlet::Main(const FString& Params)
 		UE_LOG(LogUWImport, Error, TEXT("GASP sample character not found in %s"), *Content);
 		return 1;
 	}
-	const FString OutputDir = FPackageName::LongPackageNameToFilename(OutputPath);
-	if (IFileManager::Get().DirectoryExists(*OutputDir))
+	const FString Existing = OutputPath + TEXT("DA_GASP_Investigator");
+	const FString Chooser = MatchingPath + TEXT("CHT_Investigator");
+	const bool bHasBase = FPackageName::DoesPackageExist(Existing);
+	if (bHasBase)
 	{
-		const FString Existing = OutputPath + TEXT("DA_GASP_Investigator");
-		const auto* Set = FPackageName::DoesPackageExist(Existing) ? Load<UUWInvestigatorMotionSet>(Existing) : nullptr;
-		if (Set && Set->IsComplete() && !Set->ReferenceGrip.IsZero())
+		const auto* Set = Load<UUWInvestigatorMotionSet>(Existing);
+		if (!Set || !Set->IsComplete() || Set->ReferenceGrip.IsZero())
 		{
-			UE_LOG(LogUWImport, Display, TEXT("Investigator motion set already installed. Existing local assets unchanged."));
+			UE_LOG(LogUWImport, Error, TEXT("Invalid LocalGASP base. No files changed."));
+			return 1;
+		}
+		if (FPackageName::DoesPackageExist(Chooser))
+		{
+			UE_LOG(LogUWImport, Display, TEXT("Investigator Motion Matching is already installed. Existing local assets unchanged."));
 			return 0;
 		}
+	}
+	else if (IFileManager::Get().DirectoryExists(*FPackageName::LongPackageNameToFilename(OutputPath)))
+	{
 		UE_LOG(LogUWImport, Error, TEXT("LocalGASP is incomplete. Move it out of Content before importing. No files changed."));
 		return 1;
 	}
+
 	FSampleMount Characters(SourceRoot, Content);
 	FSampleMount Rigs(RigRoot, Content);
 	FMotionImporter Importer;
-	if (!Characters.Mount || !Rigs.Mount || !Importer.Initialize() || !Importer.Build())
+	if (!Characters.Mount || !Rigs.Mount || !Importer.Initialize() || (!bHasBase && !Importer.Build())
+		|| !BuildMatching(Importer, Chooser))
 	{
 		UE_LOG(LogUWImport, Error, TEXT("GASP import failed. Verify the source is the UE 5.8 sample."));
 		return 1;
 	}
-	UE_LOG(LogUWImport, Display, TEXT("Created investigator motion set, two Blend Spaces and 27 local animations."));
+	UE_LOG(LogUWImport, Display, TEXT("Created investigator Motion Matching data."));
 	return 0;
 }

@@ -1,30 +1,50 @@
-# 调查员全身动作
+# 调查员全身运动匹配
 
-## 试玩
+## 在关卡里检查
 
-用 UE 5.8 打开 `/Game/TheUnwrittenRules/Maps/FirstDistrict/L_LampStreet`，从默认出生点开始游戏。低头查看双腿和摆臂。用 WASD 走动，按住左 Shift 冲刺，按住左 Ctrl 蹲行，松开后站起。面向出生点左前方的低栏，在一步内按空格翻越。空地、高墙、双手支撑不足或落点被挡时不会起跨。
+用 UE 5.8 打开 `/Game/TheUnwrittenRules/Maps/FirstDistrict/L_LampStreet`，从默认出生点开始游戏。输入、移动速度和体力参数仍在 `BP_Investigator`。没有新增按键。
 
-## 人物和动画蓝图
+| 操作 | 观察点 |
+| --- | --- |
+| 低头，按 W 起步后松开 | 能看到身体、脚和摆臂，起步、稳定行走和停步的姿势不同 |
+| 按住 W 和左 Shift，快速从 W 换到 S | 冲刺反向经过变向动作，角色仍由 CharacterMovement 控制 |
+| 持续在空地跑到体力耗尽 | 即使保持按键，人物也会回到行走。体力恢复后可再次跑动 |
+| 按住左 Ctrl，前后、左右移动，再松开 | 蹲行有独立动作，站起前会检查头顶空间 |
+| 站立或蹲伏时原地转动视角 | 双脚跟随朝向调整，镜头不绑定头骨旋转 |
+| 面向出生点左前方的低栏，在一步内按空格 | 双手撑栏，过栏后可接走或跑。空地、高墙、支撑不足或落点被挡时不能起跨 |
 
-以下相对路径从内容浏览器的 `Content/TheUnwrittenRules` 开始。
+## 动画蓝图和调试
 
-- `Player/Blueprints/BP_Investigator` 仍负责输入。Mesh 使用 UE 模板的 Manny 和 `ABP_Investigator`，FirstPersonMesh 使用 `ABP_InvestigatorView`。两套网格共用一份姿势。镜头过栏时的下看角度可在角色默认值中用 Vault Look Down 调节，设为 0 可关闭。
-- `Player/Animations/ABP_Investigator` 的 AnimGraph 包含站姿和蹲姿的八向混合、步频、蹲起混合与过栏采样。Blend Space 水平轴为方向角，纵轴 0 为待机，1 为行走，2 为冲刺。碰撞、体力、站姿和翻越时间由角色提供。
-- `ABP_InvestigatorView` 复制身体姿势，使用第一人称模板的 Control Rig。蹲伏与翻越时逐渐减弱站姿修正。只在本机视图隐藏头部。
-- 动作集由 `ABP_Investigator` 的 Default Motion 和 Preferred Motion 选择。缺少本机样例时自动使用 Template 目录中的 UE 模板移动及项目制作的蹲伏、翻越。两套动作可使用相同的输入和地图，外观有所不同。
+下列路径从内容浏览器的 `Content/TheUnwrittenRules` 开始。
 
-## 在本机生成 GASP 动作
+- `Player/Blueprints/BP_Investigator` 的 Mesh 使用 Manny 和 `Player/Animations/ABP_Investigator`。CharacterMovement 负责行走、蹲伏和重力。冲刺请求与体力判断共用一套条件。
+- FirstPersonMesh 的 `ABP_InvestigatorView` 通过 Copy Pose From Mesh 跟随世界身体，再应用第一人称模板的 Control Rig。蹲伏与翻越时会减弱站姿修正。只有本机视图隐藏头部。
+- 在 PIE 期间打开 `ABP_Investigator`，将调试对象选为当前人物的动画实例。看 `Matching Active`、`Motion Query`、`Search Database` 和 `Matched Pose`。展开最后一项可读到引擎实际选择的动画、时间、播放速率、搜索代价和数据库。翻越完全覆盖下肢时，匹配结果暂时清空。
+- 类默认值中的 `Investigator / Motion Matching` 可切换匹配、替换 Chooser，调整预测、转身和变向角度、落地速度阈值与走跑、蹲行的播放速率范围。展开 `Transition Windows` 可以按秒调整每类过渡的选库时长。修改移动速度仍使用人物蓝图的参数。
+- 本地表 `Player/Animations/LocalGASP/MotionMatching/CHT_Investigator` 用步态、动作阶段、是否蹲伏筛选候选库。可从结果列打开对应的 Pose Search Database。具体从哪一帧开始播放由 Motion Matching 节点决定。
 
-从 [Fab](https://www.fab.com/listings/880e319a-a59e-4ed2-b268-b32dac7fa016) 获取 UE 5.8 的 Game Animation Sample。在工程根目录编译好 Editor 目标，关闭编辑器后运行以下 PowerShell 命令，按本机安装位置修改两个路径。
+## 数据流
+
+1. 动画实例读取 CharacterMovement 的当前速度、加速度、制动参数和朝向。轨迹按 0.04 秒间隔记录 12 个历史样本，按 0.1 秒间隔预测 8 个样本。瞬移和进出翻越时重新初始化轨迹。
+2. 根据调查员现有的动作选用 GASP Dense 数据。站立、蹲伏有各自的待机、转身、起步、循环、变向和停步。现有冲刺速度 470 厘米/秒对应样例的 Run。下落、轻重落地和翻越后移动另有分库。空格仍用于翻越。
+3. Motion Matching 在候选库内比较轨迹和骨盆、双脚等历史姿势，用 Blend Stack 过渡。Offset Root Bone 缓冲转身，Foot Placement 和 Leg IK 校正双脚。根轨迹进入索引，播放时锁定到参考姿势，避免角色重复位移。
+4. 翻越沿碰撞检测过的路径推进。已有的手部支撑和视点曲线保持生效，离手后使用 Motion Warping 的 Skew Warp 将身体弧线对准实际落点。可在人物蓝图中调节 Vault Look Down。
+5. 缺少本地表、手动关闭匹配或编辑器仍在准备索引时，走原来的八向 Blend Space 路径。`Preferred Motion` 指向本机动作集，缺少它时用 `Default Motion` 的工程模板。没有本地样例也可以离线游玩。
+
+## 在本机生成 GASP 数据
+
+从 [Fab](https://www.fab.com/listings/880e319a-a59e-4ed2-b268-b32dac7fa016) 获取 UE 5.8 的 Game Animation Sample。编译工程的 Editor 目标，关闭编辑器后在工程根目录执行下面的 PowerShell 命令。按本机安装位置修改两个路径。
 
 ```powershell
 $editor = "D:\software\ue\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
 $sample = "D:\UE_project\GameAnimationSample"
-& $editor "$PWD\TheUnwrittenRules.uproject" -run=UWImportGasp "-GaspProject=$sample" "-EnablePlugins=PoseSearch,MotionWarping,AnimationWarping" -nullrhi -unattended -nop4 -nosound -NoLiveCoding
+& $editor "$PWD\TheUnwrittenRules.uproject" -run=UWImportGasp "-GaspProject=$sample" -nullrhi -unattended -nop4 -nosound -NoLiveCoding -NoSaveConfig -culture=en
 ```
 
-编辑器命令使用样例的 IK 重定向器生成 27 个原地片段、两个混合空间和一个动作集。动作包括站立与蹲姿待机、八向走、跑和蹲行，以及双手撑栏。胶囊体负责避障和位移，画面根据栏杆高度、支撑点和落点还原过栏轨迹。项目继续使用 CharacterMovement，无需运行样例角色或连接网络。
+导入器只读挂载样例角色目录，用样例 IK 重定向器生成 Manny 动画，保留搜索排除区间、切入限制和代价标记。它复用已有的 27 段原地动作及翻越曲线，首次安装时也会生成这套资源。完成数据库索引校验后才保存 Chooser。使用本次 UE 5.8 样例，运动匹配部分共生成 659 段独立动作、4 个 Schema、25 个库和 59,459 个可搜索姿势。不同版本的源样例可能改变数量。
 
-已有完整动作集时，命令会保留本地文件。需要重建时请先关闭 UE，将 `Content/TheUnwrittenRules/Player/Animations/LocalGASP` 整个移到工程外备份，再运行命令。该目录由 Git 忽略，请勿将 Fab 样例或重定向生成的源资源提交到公开仓库。参见 [Fab 标准许可](https://www.fab.com/eula) 和 [UE 模板示例许可第 5 条](https://www.unrealengine.com/eula/unreal)。
+已安装时命令保留本机文件。若需从头重建，请关闭 UE，把 `Content/TheUnwrittenRules/Player/Animations/LocalGASP` 移到工程外备份，再运行命令。Git 忽略此目录。公开仓库只提交工程蓝图、代码和导入工具，本机的 Fab 样例及重定向源资源保留在本地。参见 [Fab 标准许可](https://www.fab.com/eula) 和 [UE 模板示例许可第 5 条](https://www.unrealengine.com/eula/unreal)。
 
-在编辑器的自动化测试中运行 `TheUnwrittenRules.Player.Animation`，可检查两套网格、动画蓝图、备用动作和已安装的本地轨迹。
+## 自动检查
+
+在编辑器的自动化测试中运行 `TheUnwrittenRules.Player.Animation` 和 `TheUnwrittenRules.Player.MotionMatching`。前者检查身体、视图、模板动作和过栏曲线。后者检查匹配节点、姿势历史、左右脚目标和 IK。安装本地数据后还会检查 Chooser 结果、索引覆盖、特征数值、根骨锁定和前向循环的索引速度。

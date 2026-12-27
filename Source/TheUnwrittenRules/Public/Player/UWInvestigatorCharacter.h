@@ -31,6 +31,9 @@ public:
 	UFUNCTION(BlueprintPure, Category="Investigator|Movement")
 	bool IsSprinting() const { return bSprinting; }
 
+	// The mesh can update before Tick recomputes bSprinting on landing or after a vault.
+	bool HasSprintIntent() const { return bSprintHeld && !bExhausted && !bIsCrouched && !bVaulting; }
+
 	UFUNCTION(BlueprintPure, Category="Investigator|Movement")
 	bool IsVaulting() const { return bVaulting; }
 

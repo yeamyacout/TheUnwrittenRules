@@ -5,6 +5,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Misc/PackageName.h"
+#include "RootMotionModifier_SkewWarp.h"
 #include "Player/UWInvestigatorCharacter.h"
 
 bool UUWInvestigatorMotionSet::IsComplete() const
@@ -16,7 +17,7 @@ bool UUWInvestigatorMotionSet::IsComplete() const
 
 	auto HasAllSamples = [this](const UBlendSpace* Space, int32 Rows)
 	{
-		if (!Space || Space->GetSkeleton() != Vault->GetSkeleton() || Space->GetNumberOfBlendSamples() < Rows * 9)
+		if (!Space || Space->GetSkeleton() != Vault->GetSkeleton() || Space->GetBlendSamples().Num() < Rows * 9)
 		{
 			return false;
 		}
@@ -51,6 +52,26 @@ bool UUWInvestigatorMotionSet::SampleVault(float Phase, const FVector& Grip, con
 	Body.X += Warp.X * (Grip.X - ReferenceGrip.X);
 	Body.Z += Warp.Y * (Grip.Z - ReferenceGrip.Y);
 
+	// After the hands release, skew the captured arc to the measured landing. Work
+	// in takeoff space so skipped frames and variable frame times do not accumulate
+	// drift, and never send a second movement delta to CharacterMovement.
+	constexpr float Release = 0.47f;
+	constexpr float Contact = 0.68f;
+	if (Phase > Release && Phase < Contact)
+	{
+		const FVector From = VaultRoot.GetValue(Release);
+		const FVector Travel = VaultRoot.GetValue(Contact) - From;
+		const FVector Plant(Grip.X - ReferenceGrip.X, 0.0, Grip.Z - ReferenceGrip.Y);
+		const FVector Target = Travel + Landing - End - Plant;
+		if (Travel.Dot(Target) > UE_SMALL_NUMBER)
+		{
+			const FVector Skew = URootMotionModifier_SkewWarp::WarpTranslation(
+				FTransform::Identity, Root - From, Travel, Target);
+			// Ease into the warp from the planted hands and out to the exact foot contact.
+			Body = FMath::Lerp(Body, From + Plant + Skew, 4.0 * Warp.Z * (1.0 - Warp.Z));
+		}
+	}
+
 	// Keep the camera independent of head rotation and filter the vertical impulse at contact.
 	const FVector Head = VaultHead.GetValue(Phase);
 	const double Weight = FMath::SmoothStep(0.0, 0.16, double(Phase)) * FMath::SmoothStep(0.0, 0.2, 1.0 - Phase);
@@ -67,6 +88,7 @@ void UUWInvestigatorAnimInstance::NativeInitializeAnimation()
 {
 	Super::NativeInitializeAnimation();
 	SetRootMotionMode(ERootMotionMode::IgnoreRootMotion);
+	InitializeMatching();
 
 	ActiveMotion = DefaultMotion;
 	// A fresh checkout may have no local Fab content. Never retry package loads on tick.
@@ -92,6 +114,7 @@ void UUWInvestigatorAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		return;
 	}
 
+	UpdateMatching(*Player, DeltaSeconds);
 	const FVector LocalVelocity = Player->GetActorQuat().UnrotateVector(Player->GetVelocity());
 	const float Speed = LocalVelocity.Size2D();
 	if (Speed > 2.f)

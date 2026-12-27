@@ -172,7 +172,7 @@ void AUWInvestigatorCharacter::UpdateStamina(float DeltaSeconds)
 {
 	UCharacterMovementComponent* Movement = GetCharacterMovement();
 	// Holding Shift while stationary or pushing a solid wall costs nothing.
-	bSprinting = bSprintHeld && !bExhausted && !bIsCrouched && !bVaulting
+	bSprinting = HasSprintIntent()
 		&& Movement->IsMovingOnGround() && !Movement->GetCurrentAcceleration().IsNearlyZero()
 		&& GetVelocity().SizeSquared2D() > 1.0;
 	if (bSprinting)
