@@ -3,11 +3,12 @@
 #include "CoreMinimal.h"
 #include "AbilitySystemInterface.h"
 #include "GameplayAbilitySpecHandle.h"
-#include "GameFramework/Actor.h"
+#include "GameFramework/Pawn.h"
 #include "UWFeedingLamp.generated.h"
 
 class AUWInvestigatorCharacter;
 class UAudioComponent;
+class UBlackboardComponent;
 class UBoxComponent;
 class UCapsuleComponent;
 class UPointLightComponent;
@@ -30,7 +31,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FUWLampConsumed, AUWInvestigatorChar
 
 /** Origin is the centre of the pool at paving height. The post is off the player's path. */
 UCLASS(Abstract, Blueprintable)
-class THEUNWRITTENRULES_API AUWFeedingLamp : public AActor, public IAbilitySystemInterface
+class THEUNWRITTENRULES_API AUWFeedingLamp : public APawn, public IAbilitySystemInterface
 {
 	GENERATED_BODY()
 
@@ -39,6 +40,33 @@ public:
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void PossessedBy(AController* NewController) override;
+	virtual void UnPossessed() override;
+
+	/** BP_FeedingLamp publishes a changed reading to its own controller. */
+	UFUNCTION(BlueprintImplementableEvent, Category="Lamp|Perception")
+	void UpdateLampBlackboard(UBlackboardComponent* Board, AUWInvestigatorCharacter* Investigator,
+		EUWLampPhase CurrentPhase, float BlackoutSeconds);
+
+	/** The tree may run one frame after a blackboard notification. */
+	UFUNCTION(BlueprintPure, Category="Lamp|Perception")
+	bool HasInvestigatorInLight() const;
+
+	/** Take a new sample at the deadline. Never use the blackboard's last target as a victim. */
+	UFUNCTION(BlueprintCallable, BlueprintPure=false, Category="Lamp|Rule")
+	TArray<AUWInvestigatorCharacter*> SnapshotLightPool() const;
+
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Lamp|Presentation")
+	int32 StartWarning(float Seconds);
+
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Lamp|Presentation")
+	bool CutPower(int32 ExpectedCycle);
+
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Lamp|Rule")
+	void ConsumeInvestigator(AUWInvestigatorCharacter* Investigator, int32 ExpectedCycle);
+
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Lamp|Presentation")
+	void Relight();
 
 	// Camera motion, mesh offsets and capsule radius never affect the rule.
 	UFUNCTION(BlueprintPure, Category="Lamp|Rule")
@@ -110,19 +138,20 @@ protected:
 	float WarningSpillCandelas = 540.f;
 
 private:
-	friend class UUWFeedingLampAbility;
 	UFUNCTION()
 	void WakeForPawn(AActor* Overlapped, AActor* Other);
 
 	void ConfigureFixture();
 	void SetOutput(const FLinearColor& Tint, float Strength);
-	void StartWarning(float Seconds);
-	void Blackout();
-	void Relight();
+	void PublishReading(AUWInvestigatorCharacter* Investigator);
+	void RefreshReading();
 	void PlayCue(USoundBase* Sound, float Duration = 0.f);
 	bool CollectOccupants(TArray<AUWInvestigatorCharacter*>& Out) const;
 
 	FGameplayAbilitySpecHandle CycleHandle;
+	TWeakObjectPtr<UBlackboardComponent> LastBoard;
+	TWeakObjectPtr<AUWInvestigatorCharacter> LastInvestigator;
+	EUWLampPhase LastPhase = EUWLampPhase::Lit;
 	double WarningStart = 0.0;
 	float WarningDuration = 0.f;
 	bool bEndingPlay = false;

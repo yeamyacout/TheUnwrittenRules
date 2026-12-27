@@ -7,6 +7,7 @@
 | 要找的资源 | 相对路径 |
 | --- | --- |
 | 食人路灯和它的 GAS 能力 | `Anomalies/StreetLamp/Blueprints/BP_FeedingLamp`、`Anomalies/StreetLamp/Abilities/GA_FeedingLamp` |
+| 食人路灯的行为树、黑板、控制器和任务 | `Anomalies/StreetLamp/AI`，从 `BT_FeedingLamp` 开始 |
 | 游戏模式和玩家控制器 | `Core/Framework/BP_UWGameMode`、`Core/Framework/BP_UWPlayerController` |
 | 输入动作和按键映射 | `Core/Input/Actions`、`Core/Input/Contexts/IMC_Exploration` |
 | 街区地图 | `Maps/FirstDistrict/L_LampStreet` |

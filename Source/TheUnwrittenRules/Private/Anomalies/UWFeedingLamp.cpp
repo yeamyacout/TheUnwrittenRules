@@ -1,6 +1,8 @@
 #include "Anomalies/UWFeedingLamp.h"
 
 #include "AbilitySystemComponent.h"
+#include "AIController.h"
+#include "BehaviorTree/BlackboardComponent.h"
 #include "Anomalies/UWFeedingLampAbility.h"
 #include "Components/AudioComponent.h"
 #include "Components/BoxComponent.h"
@@ -23,6 +25,9 @@ namespace UW::Lamp
 
 AUWFeedingLamp::AUWFeedingLamp()
 {
+	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
+	bUseControllerRotationYaw = false;
+	SetCanAffectNavigationGeneration(false);
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.bStartWithTickEnabled = false;
 	PrimaryActorTick.TickGroup = TG_PostPhysics;
@@ -106,6 +111,8 @@ void AUWFeedingLamp::BeginPlay()
 {
 	Super::BeginPlay();
 	bEndingPlay = false;
+	LastBoard.Reset();
+	LastInvestigator.Reset();
 	Phase = EUWLampPhase::Lit;
 	CycleNumber = 0;
 	ConfigureFixture();
@@ -116,6 +123,24 @@ void AUWFeedingLamp::BeginPlay()
 		OnActorBeginOverlap.AddUniqueDynamic(this, &ThisClass::WakeForPawn);
 		SetActorTickEnabled(true); // Also handle a player already standing under the lamp.
 	}
+}
+
+void AUWFeedingLamp::PossessedBy(AController* NewController)
+{
+	Super::PossessedBy(NewController);
+	LastBoard.Reset();
+	SetActorTickEnabled(true); // OnPossess initializes the new blackboard after this call.
+}
+
+void AUWFeedingLamp::UnPossessed()
+{
+	if (CycleHandle.IsValid() && !bEndingPlay)
+	{
+		Abilities->CancelAbilityHandle(CycleHandle);
+	}
+	SetActorTickEnabled(false);
+	LastBoard.Reset();
+	Super::UnPossessed();
 }
 
 void AUWFeedingLamp::EndPlay(const EEndPlayReason::Type Reason)
@@ -139,7 +164,7 @@ void AUWFeedingLamp::EndPlay(const EEndPlayReason::Type Reason)
 
 void AUWFeedingLamp::WakeForPawn(AActor* Overlapped, AActor* Other)
 {
-	if (Phase == EUWLampPhase::Lit && Other && Other->IsA<AUWInvestigatorCharacter>())
+	if (!bEndingPlay && GetController() && Other && Other->IsA<AUWInvestigatorCharacter>())
 	{
 		SetActorTickEnabled(true);
 	}
@@ -168,23 +193,55 @@ bool AUWFeedingLamp::CollectOccupants(TArray<AUWInvestigatorCharacter*>& Out) co
 	return !Nearby.IsEmpty();
 }
 
+bool AUWFeedingLamp::HasInvestigatorInLight() const
+{
+	return !SnapshotLightPool().IsEmpty();
+}
+
+TArray<AUWInvestigatorCharacter*> AUWFeedingLamp::SnapshotLightPool() const
+{
+	TArray<AUWInvestigatorCharacter*> Occupants;
+	CollectOccupants(Occupants);
+	return Occupants;
+}
+
+void AUWFeedingLamp::PublishReading(AUWInvestigatorCharacter* Investigator)
+{
+	auto* AI = Cast<AAIController>(GetController());
+	UBlackboardComponent* Board = AI ? AI->GetBlackboardComponent() : nullptr;
+	if (!Board || bEndingPlay || !CycleHandle.IsValid())
+	{
+		return;
+	}
+	if (LastBoard.Get() == Board && LastPhase == Phase && !LastInvestigator.IsStale()
+		&& LastInvestigator.Get() == Investigator)
+	{
+		return;
+	}
+	LastBoard = Board;
+	LastPhase = Phase;
+	LastInvestigator = Investigator;
+	UpdateLampBlackboard(Board, Investigator, Phase, FMath::Max(.1f, FeedingAbility.GetDefaultObject()->BlackoutSeconds));
+}
+
+void AUWFeedingLamp::RefreshReading()
+{
+	// The box only wakes the precise circle test. No decision or ability activation happens here.
+	TArray<AUWInvestigatorCharacter*> Occupants;
+	const bool bNearby = CollectOccupants(Occupants);
+	SetActorTickEnabled(bNearby || Phase == EUWLampPhase::Warning);
+	PublishReading(Occupants.IsEmpty() ? nullptr : Occupants[0]);
+}
+
 void AUWFeedingLamp::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
-	if (Phase == EUWLampPhase::Lit)
+	if (!HasAuthority() || bEndingPlay || !CycleHandle.IsValid())
 	{
-		// The box is only a wake-up volume. Sample the circle until the last nearby pawn leaves.
-		TArray<AUWInvestigatorCharacter*> Occupants;
-		if (!CollectOccupants(Occupants))
-		{
-			SetActorTickEnabled(false);
-		}
-		else if (!Occupants.IsEmpty())
-		{
-			Abilities->TryActivateAbility(CycleHandle);
-		}
+		return;
 	}
-	else if (Phase == EUWLampPhase::Warning)
+	RefreshReading();
+	if (Phase == EUWLampPhase::Warning)
 	{
 		const float T = FMath::Clamp(float(GetWorld()->GetTimeSeconds() - WarningStart) / WarningDuration, 0.f, 1.f);
 		const float Pulse = FMath::Square(FMath::Cos(2.f * PI * T));
@@ -214,52 +271,58 @@ void AUWFeedingLamp::PlayCue(USoundBase* Sound, float Duration)
 	}
 }
 
-void AUWFeedingLamp::StartWarning(float Seconds)
+int32 AUWFeedingLamp::StartWarning(float Seconds)
 {
-	++CycleNumber;
+	if (bEndingPlay || Phase != EUWLampPhase::Lit || !CycleHandle.IsValid())
+	{
+		return INDEX_NONE;
+	}
+	const int32 StartedCycle = ++CycleNumber;
 	Phase = EUWLampPhase::Warning;
 	WarningStart = GetWorld()->GetTimeSeconds();
-	WarningDuration = Seconds;
-	SetActorTickEnabled(true);
+	WarningDuration = FMath::Max(Seconds, .01f);
 	SetOutput(FMath::Lerp(LitTint, WarningTint, .5f), 1.38f);
-	PlayCue(WarningSound, Seconds);
+	PlayCue(WarningSound, WarningDuration);
+	RefreshReading();
 	OnPhaseChanged.Broadcast(Phase);
+	return StartedCycle;
 }
 
-void AUWFeedingLamp::Blackout()
+bool AUWFeedingLamp::CutPower(int32 ExpectedCycle)
 {
-	// Snapshot at the deadline, not on entry. A retreat or last-moment re-entry changes the result.
-	TArray<AUWInvestigatorCharacter*> Victims;
-	CollectOccupants(Victims);
-	const int32 ResolvedCycle = CycleNumber;
+	if (bEndingPlay || Phase != EUWLampPhase::Warning || ExpectedCycle != CycleNumber)
+	{
+		return false;
+	}
 	Phase = EUWLampPhase::Blackout;
-	SetActorTickEnabled(false);
 	SetOutput(WarningTint, 0.f);
 	PlayCue(CutoutSound);
+	RefreshReading();
 	OnPhaseChanged.Broadcast(Phase);
-	for (AUWInvestigatorCharacter* Victim : Victims)
+	return !bEndingPlay && Phase == EUWLampPhase::Blackout && ExpectedCycle == CycleNumber;
+}
+
+void AUWFeedingLamp::ConsumeInvestigator(AUWInvestigatorCharacter* Investigator, int32 ExpectedCycle)
+{
+	// A listener may have cancelled this activation or removed the lamp since the snapshot.
+	if (!bEndingPlay && Phase == EUWLampPhase::Blackout && ExpectedCycle == CycleNumber)
 	{
-		// A Blueprint listener may have cancelled the ability or removed this lamp.
-		if (!IsValid(this) || bEndingPlay || ResolvedCycle != CycleNumber || Phase != EUWLampPhase::Blackout)
-		{
-			return;
-		}
 		auto* Mode = GetWorld()->GetAuthGameMode<AUWGameMode>();
-		if (Mode && Mode->ConsumeInvestigator(Victim))
+		if (Mode && Mode->ConsumeInvestigator(Investigator))
 		{
-			OnInvestigatorConsumed.Broadcast(Victim);
+			OnInvestigatorConsumed.Broadcast(Investigator);
 		}
 	}
 }
 
 void AUWFeedingLamp::Relight()
 {
-	if (Phase != EUWLampPhase::Lit)
+	if (!bEndingPlay && Phase != EUWLampPhase::Lit)
 	{
 		Phase = EUWLampPhase::Lit;
 		Filament->Stop();
 		SetOutput(LitTint, 1.f);
-		SetActorTickEnabled(true);
+		RefreshReading();
 		OnPhaseChanged.Broadcast(Phase);
 	}
 }
