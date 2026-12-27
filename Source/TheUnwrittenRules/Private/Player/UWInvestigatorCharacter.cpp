@@ -3,8 +3,11 @@
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SceneComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/CollisionProfile.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Player/UWInvestigatorAnimInstance.h"
 
 AUWInvestigatorCharacter::AUWInvestigatorCharacter()
 {
@@ -20,18 +23,40 @@ AUWInvestigatorCharacter::AUWInvestigatorCharacter()
 	Movement->MaxWalkSpeedCrouched = 115.f;
 	Movement->MaxStepHeight = 35.f;
 
+	// The mesh and the two AnimBP classes are assigned by BP_Investigator.
+	GetMesh()->SetRelativeLocationAndRotation(FVector(0, 0, -92), FRotator(0, -90, 0));
+	GetMesh()->SetFirstPersonPrimitiveType(EFirstPersonPrimitiveType::WorldSpaceRepresentation);
+	GetMesh()->SetOwnerNoSee(true);
+	GetMesh()->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+	GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+	FirstPersonMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("FirstPersonMesh"));
+	FirstPersonMesh->SetupAttachment(GetMesh());
+	FirstPersonMesh->SetOnlyOwnerSee(true);
+	FirstPersonMesh->SetFirstPersonPrimitiveType(EFirstPersonPrimitiveType::FirstPerson);
+	FirstPersonMesh->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+	FirstPersonMesh->SetGenerateOverlapEvents(false);
+
 	StanceRoot = CreateDefaultSubobject<USceneComponent>(TEXT("StanceRoot"));
 	StanceRoot->SetupAttachment(GetCapsuleComponent());
 	FirstPersonCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("FirstPersonCamera"));
 	FirstPersonCamera->SetupAttachment(StanceRoot);
-	FirstPersonCamera->SetRelativeLocation(FVector(0, 0, BaseEyeHeight));
+	FirstPersonCamera->SetRelativeLocation(FVector(17, 0, BaseEyeHeight));
 	FirstPersonCamera->bUsePawnControlRotation = true;
 	FirstPersonCamera->SetFieldOfView(90.f);
+	FirstPersonCamera->bEnableFirstPersonFieldOfView = true;
+	FirstPersonCamera->bEnableFirstPersonScale = true;
+	FirstPersonCamera->FirstPersonFieldOfView = 84.f;
+	FirstPersonCamera->FirstPersonScale = 0.65f;
 }
 
 void AUWInvestigatorCharacter::PostInitializeComponents()
 {
 	Super::PostInitializeComponents();
+	// Only hide the head of the local view, leaving the world body and shadow intact.
+	if (FirstPersonMesh->GetSkeletalMeshAsset())
+	{
+		FirstPersonMesh->HideBoneByName(TEXT("neck_01"), PBO_None);
+	}
 	GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
 }
 
@@ -79,19 +104,68 @@ void AUWInvestigatorCharacter::Tick(float DeltaSeconds)
 		AdvanceVault(DeltaSeconds);
 	}
 	UpdateStamina(DeltaSeconds);
+	UpdateStance(DeltaSeconds);
+}
+
+void AUWInvestigatorCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
+{
+	Super::CalcCamera(DeltaTime, OutResult);
+	if (bVaulting && FirstPersonCamera->IsActive())
+	{
+		const float Reach = FMath::SmoothStep(0.f, 0.2f, VaultTime) * (1.f - FMath::SmoothStep(0.25f, 0.62f, VaultTime));
+		const double Pitch = FRotator::NormalizeAxis(OutResult.Rotation.Pitch);
+		const double Weight = FMath::Clamp((Pitch + 80.0) / 40.0, 0.0, 1.0);
+		OutResult.Rotation.Pitch = Pitch - Weight * VaultLookDown * Reach;
+	}
 }
 
 void AUWInvestigatorCharacter::OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
 {
 	Super::OnStartCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
-	// The capsule already moved its center down. Offset only the pivot, preserving BP camera edits.
-	StanceRoot->SetRelativeLocation(FVector(0, 0, -HalfHeightAdjust));
+	StanceHalfHeightDelta = HalfHeightAdjust;
+	UpdateStance(0.f);
 }
 
 void AUWInvestigatorCharacter::OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
 {
 	Super::OnEndCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
-	StanceRoot->SetRelativeLocation(FVector::ZeroVector);
+	UpdateStance(0.f);
+}
+
+void AUWInvestigatorCharacter::UpdateStance(float DeltaSeconds)
+{
+	// Cancel the instantaneous capsule recentering; the camera follows the same curve as the body.
+	const float BlendTime = bVaulting ? FMath::Min(StanceBlendTime, VaultDuration * 0.12f) : StanceBlendTime;
+	StanceProgress = FMath::FInterpConstantTo(StanceProgress, bIsCrouched ? 1.f : 0.f,
+		DeltaSeconds, 1.f / FMath::Max(BlendTime, 0.05f));
+	const float CapsuleOffset = bIsCrouched ? StanceHalfHeightDelta : 0.f;
+	FVector Offset(0, 0, CapsuleOffset - 2.f * StanceHalfHeightDelta * GetCrouchAlpha());
+	if (bVaulting)
+	{
+		Offset += UpdateVaultPose(DeltaSeconds);
+	}
+	if (bIsCrouched && StanceProgress < 1.f && IsLocallyControlled())
+	{
+		// The capsule may fit underneath an opening before the blended eyes do.
+		const FVector Start = GetActorLocation();
+		const FVector Eye = GetActorTransform().TransformPosition(Offset + FirstPersonCamera->GetRelativeLocation());
+		FHitResult Ceiling;
+		if (GetWorld()->SweepSingleByChannel(Ceiling, Start, Eye, FQuat::Identity, ECC_Camera,
+			FCollisionShape::MakeSphere(10.f), FCollisionQueryParams(SCENE_QUERY_STAT(InvestigatorEye), false, this)))
+		{
+			Offset += GetActorQuat().UnrotateVector(Ceiling.Location - Eye);
+		}
+	}
+	StanceRoot->SetRelativeLocation(Offset);
+}
+
+float AUWInvestigatorCharacter::GetGait(float Speed) const
+{
+	if (Speed <= WalkSpeed)
+	{
+		return Speed / FMath::Max(1.f, WalkSpeed);
+	}
+	return 1.f + FMath::Clamp((Speed - WalkSpeed) / FMath::Max(1.f, SprintSpeed - WalkSpeed), 0.f, 1.f);
 }
 
 void AUWInvestigatorCharacter::UpdateStamina(float DeltaSeconds)
@@ -134,7 +208,7 @@ bool AUWInvestigatorCharacter::TryVault()
 
 	const UCapsuleComponent* Capsule = GetCapsuleComponent();
 	const FVector Up = FVector::UpVector;
-	const FVector Forward = GetActorForwardVector();
+	const FVector Aim = GetActorForwardVector();
 	const FVector Start = GetActorLocation();
 	const float HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
 	const FVector Feet = Start - Up * HalfHeight;
@@ -145,12 +219,15 @@ bool AUWInvestigatorCharacter::TryVault()
 	// Require a reachable face and a walkable top. No free jump in open space.
 	const FVector Probe = Feet + Up * (Movement->MaxStepHeight - 3.f);
 	FHitResult Face;
-	if (!World->LineTraceSingleByProfile(Face, Probe, Probe + Forward * VaultReach, Profile, Query)
-		|| Face.bStartPenetrating || FVector::DotProduct(Face.ImpactNormal, Forward) > -0.6)
+	if (!World->LineTraceSingleByProfile(Face, Probe, Probe + Aim * VaultReach, Profile, Query)
+		|| Face.bStartPenetrating || FVector::DotProduct(Face.ImpactNormal, Aim) > -0.6)
 	{
 		return false;
 	}
-	const FVector Edge = Feet + Forward * Face.Distance;
+	// Align both hands and the direction of travel with the surface, even on an oblique approach.
+	const FVector Forward = -Face.ImpactNormal.GetSafeNormal2D();
+	const double Approach = FVector::DotProduct(Face.ImpactPoint - Feet, Forward);
+	const FVector Edge = Feet + Forward * Approach;
 	const FVector TopProbe = Edge + Forward * 3.f;
 	FHitResult Top;
 	if (!World->LineTraceSingleByProfile(Top, TopProbe + Up * (VaultHeight + 1.f), TopProbe, Profile, Query)
@@ -185,10 +262,67 @@ bool AUWInvestigatorCharacter::TryVault()
 		}
 	}
 
+	// Locate the middle of the top surface rather than assuming a particular map or rail width.
+	FHitResult Back;
+	const FVector Front = Edge + Up * (Top.ImpactPoint.Z - Feet.Z - 2.f);
+	const bool bFoundBack = World->LineTraceSingleByProfile(Back, Front + Forward * (VaultDepth + 1.f), Front, Profile, Query)
+		&& !Back.bStartPenetrating && Back.GetComponent() == Face.GetComponent();
+	const double Inset = bFoundBack ? 0.5 * FVector::Dist2D(Front, Back.ImpactPoint) : 3.0;
+	// Both palms need support. Reject a blocked corner or the unsupported end of a railing.
+	const FVector Grip = Front + Forward * Inset;
+	const FVector Across = FVector::CrossProduct(Up, Forward);
+	for (const float Side : {-29.f, 29.f})
+	{
+		const FVector Hand = Grip + Side * Across;
+		FHitResult Support;
+		if (!World->LineTraceSingleByProfile(Support, Hand + Up * 8.f, Hand - Up * 4.f, Profile, Query)
+			|| Support.bStartPenetrating || !Movement->IsWalkable(Support)
+			|| FMath::Abs(Support.ImpactPoint.Z - Top.ImpactPoint.Z) > 4.0)
+		{
+			return false;
+		}
+	}
+	VaultStartFacing = VaultBodyFacing = GetActorQuat();
+	VaultFacing = Forward.ToOrientationQuat();
+	VaultMeshOrigin = GetMesh()->GetRelativeTransform();
+	VaultGrip = FVector(Approach + Inset, 0, Top.ImpactPoint.Z - GetMesh()->GetComponentLocation().Z);
+
 	Movement->DisableMovement();
 	VaultTime = 0.f;
 	bVaulting = true;
 	return true;
+}
+
+FVector AUWInvestigatorCharacter::UpdateVaultPose(float DeltaSeconds)
+{
+	// Turn the body toward the rail for the plant. Return to the player's facing at a bounded
+	// angular speed after release, even if the view crosses the +/-180 degree seam.
+	if (VaultTime < 0.68f)
+	{
+		VaultBodyFacing = FQuat::Slerp(VaultStartFacing, VaultFacing, FMath::SmoothStep(0.f, 0.2f, VaultTime));
+	}
+	else
+	{
+		const float TurnSpeed = 200.f / (0.32f * FMath::Max(0.1f, VaultDuration));
+		const float Heading = FMath::FixedTurn(VaultBodyFacing.Rotator().Yaw, GetActorRotation().Yaw, TurnSpeed * DeltaSeconds);
+		VaultBodyFacing = FRotator(0, Heading, 0).Quaternion();
+	}
+	const FQuat Inverse = GetActorQuat().Inverse();
+	const FQuat Rotation = Inverse * VaultBodyFacing * VaultMeshOrigin.GetRotation();
+	const auto* Anim = Cast<UUWInvestigatorAnimInstance>(GetMesh()->GetAnimInstance());
+	FVector Body, View;
+	const FVector Landing = VaultFacing.UnrotateVector(VaultPath[3] - VaultPath[0]);
+	if (!Anim || !Anim->ActiveMotion || !Anim->ActiveMotion->SampleVault(VaultTime, VaultGrip, Landing, Body, View))
+	{
+		GetMesh()->SetRelativeRotation(Rotation);
+		return FVector::ZeroVector;
+	}
+
+	// Keep the swept capsule authoritative. Both visual offsets are absolute from takeoff.
+	const FQuat ToLocal = Inverse * VaultFacing;
+	const FVector Origin = Inverse.RotateVector(VaultPath[0] - GetActorLocation());
+	GetMesh()->SetRelativeLocationAndRotation(Origin + ToLocal.RotateVector(Body) + VaultMeshOrigin.GetLocation(), Rotation);
+	return Origin + ToLocal.RotateVector(View);
 }
 
 void AUWInvestigatorCharacter::AdvanceVault(float DeltaSeconds)
@@ -216,6 +350,7 @@ void AUWInvestigatorCharacter::AdvanceVault(float DeltaSeconds)
 	if (!bVaulting || VaultTime >= 1.f)
 	{
 		bVaulting = false;
+		GetMesh()->SetRelativeTransform(VaultMeshOrigin);
 		GetCharacterMovement()->SetMovementMode(MOVE_Falling);
 	}
 }

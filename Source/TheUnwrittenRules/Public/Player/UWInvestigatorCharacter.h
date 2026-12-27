@@ -6,6 +6,7 @@
 
 class UCameraComponent;
 class USceneComponent;
+class USkeletalMeshComponent;
 
 UCLASS(Abstract, Blueprintable)
 class THEUNWRITTENRULES_API AUWInvestigatorCharacter : public ACharacter
@@ -17,6 +18,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category="Investigator|View")
 	UCameraComponent* GetFirstPersonCamera() const { return FirstPersonCamera; }
+
+	UFUNCTION(BlueprintPure, Category="Investigator|View")
+	USkeletalMeshComponent* GetFirstPersonMesh() const { return FirstPersonMesh; }
 
 	UFUNCTION(BlueprintCallable, Category="Investigator|Movement")
 	void SetSprintHeld(bool bHeld) { bSprintHeld = bHeld; }
@@ -30,10 +34,20 @@ public:
 	UFUNCTION(BlueprintPure, Category="Investigator|Movement")
 	bool IsVaulting() const { return bVaulting; }
 
+	UFUNCTION(BlueprintPure, Category="Investigator|Movement")
+	float GetVaultProgress() const { return VaultTime; }
+
+	UFUNCTION(BlueprintPure, Category="Investigator|Movement")
+	float GetCrouchAlpha() const { return FMath::SmoothStep(0.f, 1.f, StanceProgress); }
+
+	// One unit per gait, independent of Blueprint speed changes.
+	float GetGait(float Speed) const;
+
 	UFUNCTION(BlueprintCallable, Category="Investigator|Movement")
 	bool TryVault();
 
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
 	virtual void OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
 	virtual void OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
 	virtual void PostInitializeComponents() override;
@@ -50,6 +64,10 @@ protected:
 	UFUNCTION(BlueprintCallable, Category="Investigator|Input")
 	void SetCrouchHeld(bool bHeld);
 
+	// The world mesh owns the pose. This local rendering pass copies and adjusts it.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Investigator|View")
+	TObjectPtr<USkeletalMeshComponent> FirstPersonMesh;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Investigator|View")
 	TObjectPtr<USceneComponent> StanceRoot;
 
@@ -58,6 +76,9 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Investigator|View", meta=(ClampMin="0.01"))
 	float MouseSensitivity = 1.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|View", meta=(ClampMin="0.05", Units="s"))
+	float StanceBlendTime = 0.23f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Movement", meta=(ClampMin="1", Units="cm/s"))
 	float WalkSpeed = 240.f;
@@ -87,11 +108,20 @@ protected:
 	float VaultDepth = 55.f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Vault", meta=(ClampMin="0.1", Units="s"))
-	float VaultDuration = 0.65f;
+	float VaultDuration = 1.08f;
+
+	// Optional view pitch during the reach. Set to zero for a level camera.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Vault", meta=(ClampMin="0", ClampMax="30", Units="deg"))
+	float VaultLookDown = 21.f;
 
 private:
 	void AdvanceVault(float DeltaSeconds);
 	void UpdateStamina(float DeltaSeconds);
+	void UpdateStance(float DeltaSeconds);
+	FVector UpdateVaultPose(float DeltaSeconds);
+
+	float StanceProgress = 0.f;
+	float StanceHalfHeightDelta = 0.f;
 	float Stamina = 1.f;
 	float RecoveryRemaining = 0.f;
 	bool bSprintHeld = false;
@@ -101,4 +131,9 @@ private:
 	bool bVaulting = false;
 	float VaultTime = 0.f;
 	FVector VaultPath[4]{};
+	FVector VaultGrip = FVector::ZeroVector;
+	FTransform VaultMeshOrigin = FTransform::Identity;
+	FQuat VaultFacing = FQuat::Identity;
+	FQuat VaultStartFacing = FQuat::Identity;
+	FQuat VaultBodyFacing = FQuat::Identity;
 };

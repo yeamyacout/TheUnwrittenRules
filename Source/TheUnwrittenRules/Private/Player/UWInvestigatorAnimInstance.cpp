@@ -1,0 +1,143 @@
+#include "Player/UWInvestigatorAnimInstance.h"
+
+#include "Animation/AnimSequence.h"
+#include "Animation/BlendSpace.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Misc/PackageName.h"
+#include "Player/UWInvestigatorCharacter.h"
+
+bool UUWInvestigatorMotionSet::IsComplete() const
+{
+	if (!Vault || !Vault->GetSkeleton() || Vault->GetPlayLength() <= 0.f)
+	{
+		return false;
+	}
+
+	auto HasAllSamples = [this](const UBlendSpace* Space, int32 Rows)
+	{
+		if (!Space || Space->GetSkeleton() != Vault->GetSkeleton() || Space->GetNumberOfBlendSamples() < Rows * 9)
+		{
+			return false;
+		}
+		for (const FBlendSample& Sample : Space->GetBlendSamples())
+		{
+			if (!Sample.Animation || Sample.Animation->GetSkeleton() != Vault->GetSkeleton())
+			{
+				return false;
+			}
+		}
+		return true;
+	};
+	return HasAllSamples(Standing, 3) && HasAllSamples(Crouching, 2)
+		&& (ReferenceGrip.IsZero() || (VaultRoot.GetRichCurveConst(0)->GetNumKeys() >= 2
+			&& VaultHead.GetRichCurveConst(2)->GetNumKeys() >= 2 && VaultWarp.GetRichCurveConst(0)->GetNumKeys() >= 2));
+}
+
+bool UUWInvestigatorMotionSet::SampleVault(float Phase, const FVector& Grip, const FVector& Landing,
+	FVector& Body, FVector& View) const
+{
+	if (VaultRoot.GetRichCurveConst(0)->GetNumKeys() < 2)
+	{
+		return false;
+	}
+
+	// The hands stay anchored as the approach distance changes. Transfer the offset to the
+	// landing after release, leaving the captured footwork intact during the plant.
+	const FVector Warp = VaultWarp.GetValue(Phase);
+	const FVector Root = VaultRoot.GetValue(Phase);
+	const FVector End = VaultRoot.GetValue(1.f);
+	Body = Root + Warp.Z * (Landing - End);
+	Body.X += Warp.X * (Grip.X - ReferenceGrip.X);
+	Body.Z += Warp.Y * (Grip.Z - ReferenceGrip.Y);
+
+	// Keep the camera independent of head rotation and filter the vertical impulse at contact.
+	const FVector Head = VaultHead.GetValue(Phase);
+	const double Weight = FMath::SmoothStep(0.0, 0.16, double(Phase)) * FMath::SmoothStep(0.0, 0.2, 1.0 - Phase);
+	View = Body;
+	// Delay the forward lean until the player has seen their hands reach for the top.
+	const double Reach = FMath::SmoothStep(0.0, 0.16, double(Phase)) * (1.0 - FMath::SmoothStep(0.145, 0.315, double(Phase)));
+	View.X += FMath::Lerp(Weight * Head.X * 0.72, -6.0, Reach);
+	const double GroundZ = Landing.Z * Warp.Z;
+	View.Z = GroundZ + Weight * (Body.Z + Head.Z - GroundZ) * 0.68;
+	return true;
+}
+
+void UUWInvestigatorAnimInstance::NativeInitializeAnimation()
+{
+	Super::NativeInitializeAnimation();
+	SetRootMotionMode(ERootMotionMode::IgnoreRootMotion);
+
+	ActiveMotion = DefaultMotion;
+	// A fresh checkout may have no local Fab content. Never retry package loads on tick.
+	if (!PreferredMotion.IsNull() && FPackageName::DoesPackageExist(PreferredMotion.ToSoftObjectPath().GetLongPackageName()))
+	{
+		UUWInvestigatorMotionSet* Local = PreferredMotion.LoadSynchronous();
+		if (Local && Local->IsComplete())
+		{
+			ActiveMotion = Local;
+		}
+	}
+	StandingSpace = ActiveMotion ? ActiveMotion->Standing.Get() : nullptr;
+	CrouchingSpace = ActiveMotion ? ActiveMotion->Crouching.Get() : nullptr;
+	VaultSequence = ActiveMotion ? ActiveMotion->Vault.Get() : nullptr;
+}
+
+void UUWInvestigatorAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
+{
+	Super::NativeUpdateAnimation(DeltaSeconds);
+	const AUWInvestigatorCharacter* Player = Cast<AUWInvestigatorCharacter>(TryGetPawnOwner());
+	if (!Player)
+	{
+		return;
+	}
+
+	const FVector LocalVelocity = Player->GetActorQuat().UnrotateVector(Player->GetVelocity());
+	const float Speed = LocalVelocity.Size2D();
+	if (Speed > 2.f)
+	{
+		// Preserve the last direction at rest. Both ends of the angle axis sample the same backward clip.
+		const float Target = FMath::RadiansToDegrees(FMath::Atan2(LocalVelocity.Y, LocalVelocity.X));
+		DirectionDegrees = GroundGait < 0.08f ? Target
+			: FRotator::NormalizeAxis(FMath::FixedTurn(DirectionDegrees, Target, 1080.f * DeltaSeconds));
+	}
+	const float CrouchSpeed = FMath::Max(1.f, Player->GetCharacterMovement()->MaxWalkSpeedCrouched);
+	GroundGait = FMath::FInterpConstantTo(GroundGait, Player->GetGait(Speed), DeltaSeconds, 10.f);
+	CrouchGait = FMath::FInterpConstantTo(CrouchGait, FMath::Min(1.f, Speed / CrouchSpeed), DeltaSeconds, 9.f);
+	CrouchAlpha = Player->GetCrouchAlpha();
+	if (ActiveMotion)
+	{
+		// Rate follows the speed of the selected stride, including changes to BP_Investigator.
+		const float WalkWeight = FMath::Min(GroundGait, 1.f);
+		const float StandingSpeed = FMath::Lerp(ActiveMotion->ReferenceWalkSpeed, ActiveMotion->ReferenceSprintSpeed,
+			FMath::Max(GroundGait - 1.f, 0.f));
+		auto StrideRate = [Speed](float Weight, float Reference)
+		{
+			const float Ratio = Speed / FMath::Max(1.f, Weight * Reference);
+			return FMath::Lerp(1.f, FMath::Clamp(Ratio, 0.45f, 1.8f), Weight);
+		};
+		StandingPlayRate = StrideRate(WalkWeight, StandingSpeed);
+		CrouchPlayRate = StrideRate(CrouchGait, ActiveMotion->ReferenceCrouchSpeed);
+	}
+
+	// Evaluate against the collision-checked movement clock, including long frames and interrupted vaults.
+	if (Player->IsVaulting() && VaultSequence)
+	{
+		const float Phase = Player->GetVaultProgress();
+		VaultSeconds = Phase * VaultSequence->GetPlayLength();
+		VaultAlpha = FMath::SmoothStep(0.f, 0.14f, Phase) * FMath::SmoothStep(0.f, 0.14f, 1.f - Phase);
+	}
+	else
+	{
+		VaultAlpha = FMath::FInterpConstantTo(VaultAlpha, 0.f, DeltaSeconds, 12.f);
+	}
+}
+
+void UUWInvestigatorViewAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
+{
+	Super::NativeUpdateAnimation(DeltaSeconds);
+	const USkeletalMeshComponent* ViewMesh = GetSkelMeshComponent();
+	const auto* Parent = ViewMesh ? Cast<USkeletalMeshComponent>(ViewMesh->GetAttachParent()) : nullptr;
+	const auto* Body = Parent ? Cast<UUWInvestigatorAnimInstance>(Parent->GetAnimInstance()) : nullptr;
+	StandingWarp = Body ? (1.f - Body->VaultAlpha) * (1.f - Body->CrouchAlpha) : 1.f;
+}

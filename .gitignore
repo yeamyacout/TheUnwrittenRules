@@ -44,3 +44,6 @@ Thumbs.db
 *.pfx
 *.pem
 *.key
+
+# Locally licensed Fab animation clips and their retargeted motion set
+/Content/TheUnwrittenRules/Player/Animations/LocalGASP/
