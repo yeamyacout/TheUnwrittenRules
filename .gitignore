@@ -45,5 +45,8 @@ Thumbs.db
 *.pem
 *.key
 
+# Create game content folders with their first real asset.
+/Content/TheUnwrittenRules/**/.gitkeep
+
 # Locally licensed Fab animation clips and their retargeted motion set
 /Content/TheUnwrittenRules/Player/Animations/LocalGASP/

@@ -1,6 +1,21 @@
 # The Unwritten Rules 工程目录
 
-在 UE 内容浏览器打开 `Content/TheUnwrittenRules`，对应包路径 `/Game/TheUnwrittenRules`。空目录用 .gitkeep 保留，首次添加正式文件时可以删除同目录占位文件。移动已有 UE 资产时请使用内容浏览器并修复重定向。
+在 UE 内容浏览器打开 `Content/TheUnwrittenRules`，对应包路径 `/Game/TheUnwrittenRules`。**添加第一份实际资源时再创建对应文件夹。** 不预建空目录，也不用 `.gitkeep` 占位。移动已有 UE 资产时请使用内容浏览器并修复重定向。
+
+## 常用资源
+
+| 要找的资源 | 相对路径 |
+| --- | --- |
+| 食人路灯和它的 GAS 能力 | `Anomalies/StreetLamp/Blueprints/BP_FeedingLamp`、`Anomalies/StreetLamp/Abilities/GA_FeedingLamp` |
+| 游戏模式和玩家控制器 | `Core/Framework/BP_UWGameMode`、`Core/Framework/BP_UWPlayerController` |
+| 输入动作和按键映射 | `Core/Input/Actions`、`Core/Input/Contexts/IMC_Exploration` |
+| 街区地图 | `Maps/FirstDistrict/L_LampStreet` |
+| 调查员和动画蓝图 | `Player/Blueprints/BP_Investigator`、`Player/Animations/ABP_Investigator`、`Player/Animations/ABP_InvestigatorView` |
+| 街区共用材质 | `Shared/Materials/Masters/M_LampStreetBlockout` |
+
+## 新增资源的归类建议
+
+下表仅供新增文件时选址。单个怪异专用的能力和行为树跟随该怪异存放，多个怪异共用时再考虑放入公共目录。
 
 | 资产 | 放置位置 |
 | --- | --- |
@@ -23,6 +38,6 @@
 ## 工程外层
 
 - Source/TheUnwrittenRules 仍是唯一已注册的游戏模块。Public 放对外头文件，Private 放实现和内部测试。
-- Source/TheUnwrittenRulesEditor 预留给编辑器工具和校验。Plugins 下 UWCore、UWAbilities、UWAnomaly、UWInteraction、UWInvestigation、UWWorld 是预留目录，尚无插件描述文件和构建模块。
+- Source/TheUnwrittenRulesEditor 存放编辑器工具和自动化校验。Plugins 下 UWCore、UWAbilities、UWAnomaly、UWInteraction、UWInvestigation、UWWorld 是预留目录，尚无插件描述文件和构建模块。
 - ArtSource 存放 Sculta、Blender、纹理及音频源件。公开提交前核查分发权限和 LFS 配置。
 - Docs 存放架构、设计和测试文档。Scripts 存放构建与测试脚本。
