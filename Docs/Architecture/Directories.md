@@ -1,0 +1,28 @@
+# The Unwritten Rules 工程目录
+
+在 UE 内容浏览器打开 `Content/TheUnwrittenRules`，对应包路径 `/Game/TheUnwrittenRules`。空目录用 .gitkeep 保留，首次添加正式文件时可以删除同目录占位文件。移动已有 UE 资产时请使用内容浏览器并修复重定向。
+
+| 资产 | 放置位置 |
+| --- | --- |
+| 框架、输入动作、映射、公共数据 | Core |
+| 调查员蓝图、镜头、身体动作、手持表现 | Player |
+| 通用行为树、黑板、EQS、任务、服务和装饰器 | AI |
+| 共用能力、效果、提示和能力集 | GAS |
+| 共用规律、感知和生态配置 | Anomalies/Shared |
+| 单个怪异专用资源 | Anomalies/名称，按 Blueprints、Data、Abilities、Art 分组。专用行为树可在该怪异下增加 AI |
+| 门窗、物理互动、交互位置 | Interaction |
+| 工具和遗物定义 | Items |
+| 日记、证据、录像、评分逻辑资源 | Investigation |
+| 界面、样式、字体、图标 | UI |
+| 时间、天气、数据层和遭遇配置 | World |
+| 正式地图、首街区与测试地图 | Maps/Town、Maps/FirstDistrict、Maps/Tests |
+| 测试夹具和功能测试资产 | Tests |
+| 幸存者、建筑场景、共享材质和纹理 | Characters、Environment、Shared |
+| 声音、特效和过场 | Audio、FX、Cinematics |
+
+## 工程外层
+
+- Source/TheUnwrittenRules 仍是唯一已注册的游戏模块。Public 放对外头文件，Private 放实现和内部测试。
+- Source/TheUnwrittenRulesEditor 预留给编辑器工具和校验。Plugins 下 UWCore、UWAbilities、UWAnomaly、UWInteraction、UWInvestigation、UWWorld 是预留目录，尚无插件描述文件和构建模块。
+- ArtSource 存放 Sculta、Blender、纹理及音频源件。公开提交前核查分发权限和 LFS 配置。
+- Docs 存放架构、设计和测试文档。Scripts 存放构建与测试脚本。
