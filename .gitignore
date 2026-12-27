@@ -1,0 +1,46 @@
+# Unreal Engine generated data
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
+Build/*/FileOpenOrder/
+Build/*/Cache/
+StagedBuilds/
+LocalBuilds/
+Content/Developers/
+Content/Collections/
+Config/DefaultEditorPerProjectUserSettings.ini
+**/Config/User*.ini
+**/Config/DefaultCrypto.ini
+**/Config/DefaultEncryption.ini
+
+# Local IDE and generated project files
+.vs/
+.idea/
+.vscode/
+.vsconfig
+*.sln
+*.slnx
+*.suo
+*.user
+*.VC.db
+*.vcxproj*
+*.xcodeproj/
+*.xcworkspace/
+*.code-workspace
+*.opensdf
+*.sdf
+*.pdb
+*.log
+*.dmp
+*.tmp
+.DS_Store
+Thumbs.db
+
+# Local secrets
+.env
+.env.*
+*.keystore
+*.pfx
+*.pem
+*.key
