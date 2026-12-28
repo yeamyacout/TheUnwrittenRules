@@ -6,15 +6,13 @@
 #include "Anomalies/UWFeedingLampAbility.h"
 #include "Components/AudioComponent.h"
 #include "Components/BoxComponent.h"
-#include "Components/CapsuleComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
-#include "Engine/CollisionProfile.h"
 #include "Engine/World.h"
 #include "Framework/UWGameMode.h"
+#include "GameFramework/Pawn.h"
 #include "Player/UWInvestigatorCharacter.h"
-#include "Sound/SoundAttenuation.h"
 #include "Sound/SoundBase.h"
 
 namespace UW::Lamp
@@ -23,81 +21,51 @@ namespace UW::Lamp
 	constexpr float PavingTolerance = 15.f;
 }
 
-AUWFeedingLamp::AUWFeedingLamp()
+UUWFeedingLamp::UUWFeedingLamp()
 {
-	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
-	bUseControllerRotationYaw = false;
-	SetCanAffectNavigationGeneration(false);
-	PrimaryActorTick.bCanEverTick = true;
-	PrimaryActorTick.bStartWithTickEnabled = false;
-	PrimaryActorTick.TickGroup = TG_PostPhysics;
-	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("PoolCentre")));
-	Abilities = CreateDefaultSubobject<UAbilitySystemComponent>(TEXT("AbilitySystem"));
-	Abilities->SetReplicationMode(EGameplayEffectReplicationMode::Minimal);
-
-	Fixture = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Fixture"));
-	Fixture->SetupAttachment(RootComponent);
-	Fixture->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
-	Fixture->SetGenerateOverlapEvents(false);
-	Fixture->SetCanEverAffectNavigation(false);
-
-	// Only the column blocks movement. A convex hull around the arm would close the whole street.
-	Post = CreateDefaultSubobject<UCapsuleComponent>(TEXT("CastIronPost"));
-	Post->SetupAttachment(RootComponent);
-	Post->InitCapsuleSize(19.f, 225.f);
-	Post->SetRelativeLocation(FVector(0, 345, 225));
-	Post->SetCollisionProfileName(UCollisionProfile::BlockAllDynamic_ProfileName);
-	Post->SetGenerateOverlapEvents(false);
-	Post->CanCharacterStepUpOn = ECB_No;
-
-	Proximity = CreateDefaultSubobject<UBoxComponent>(TEXT("Proximity"));
-	Proximity->SetupAttachment(RootComponent);
-	Proximity->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-	Proximity->SetCollisionResponseToAllChannels(ECR_Ignore);
-	Proximity->SetCollisionResponseToChannel(ECC_Pawn, ECR_Overlap);
-	Proximity->SetGenerateOverlapEvents(true);
-	Proximity->SetCanEverAffectNavigation(false);
-
-	Beam = CreateDefaultSubobject<USpotLightComponent>(TEXT("LightPool"));
-	Beam->SetupAttachment(RootComponent);
-	Beam->SetRelativeLocation(FVector(0, 0, UW::Lamp::Height));
-	Beam->SetRelativeRotation(FRotator(-90, 0, 0));
-	Beam->SetIntensityUnits(ELightUnits::Candelas);
-	Beam->SetAttenuationRadius(760.f);
-	Beam->SetCastShadows(false);
-	Halo = CreateDefaultSubobject<UPointLightComponent>(TEXT("LanternGlow"));
-	Halo->SetupAttachment(RootComponent);
-	Halo->SetRelativeLocation(Beam->GetRelativeLocation());
-	Halo->SetIntensityUnits(ELightUnits::Candelas);
-	Halo->SetAttenuationRadius(920.f);
-	Halo->SetCastShadows(false);
-
-	Filament = CreateDefaultSubobject<UAudioComponent>(TEXT("Filament"));
-	Filament->SetupAttachment(RootComponent);
-	Filament->SetRelativeLocation(Beam->GetRelativeLocation());
-	Filament->SetAutoActivate(false);
-	Filament->SetOverrideAttenuation(true);
-	FSoundAttenuationSettings Attenuation;
-	Attenuation.AttenuationShapeExtents = FVector(250.f, 0.f, 0.f);
-	Attenuation.FalloffDistance = 950.f;
-	Filament->SetAttenuationOverrides(Attenuation);
-	Filament->SetVolumeMultiplier(.44f);
+	PrimaryComponentTick.bCanEverTick = true;
+	PrimaryComponentTick.bStartWithTickEnabled = false;
+	PrimaryComponentTick.TickGroup = TG_PostPhysics;
 }
 
-UAbilitySystemComponent* AUWFeedingLamp::GetAbilitySystemComponent() const
+UUWFeedingLamp* UUWFeedingLamp::FindLamp(const AActor* Actor)
 {
-	return Abilities;
+	return IsValid(Actor) ? Actor->FindComponentByClass<UUWFeedingLamp>() : nullptr;
 }
 
-void AUWFeedingLamp::OnConstruction(const FTransform& Transform)
+TSubclassOf<UUWFeedingLampAbility> UUWFeedingLamp::GetFeedingAbility() const
 {
-	Super::OnConstruction(Transform);
-	ConfigureFixture();
+	const AActor* Owner = GetOwner();
+	if (const auto* ASC = IsValid(Owner) ? Owner->FindComponentByClass<UAbilitySystemComponent>() : nullptr)
+	{
+		for (const FGameplayAbilitySpec& Spec : ASC->GetActivatableAbilities())
+		{
+			if (Spec.Ability && Spec.Ability->IsA<UUWFeedingLampAbility>() && !Spec.PendingRemove)
+			{
+				return Spec.Ability->GetClass();
+			}
+		}
+	}
+	return nullptr;
 }
 
-void AUWFeedingLamp::ConfigureFixture()
+bool UUWFeedingLamp::HasFixture() const
 {
-	Fixture->SetStaticMesh(FixtureMesh);
+	return IsValid(Fixture) && IsValid(Proximity) && IsValid(Beam) && IsValid(Halo) && IsValid(Filament);
+}
+
+void UUWFeedingLamp::ConfigureFixture(UStaticMeshComponent* LampMesh, UBoxComponent* Sensor,
+	USpotLightComponent* LightPool, UPointLightComponent* Glow, UAudioComponent* Audio)
+{
+	Fixture = LampMesh;
+	Proximity = Sensor;
+	Beam = LightPool;
+	Halo = Glow;
+	Filament = Audio;
+	if (!HasFixture())
+	{
+		return;
+	}
 	const float HalfHeight = (UW::Lamp::Height + UW::Lamp::PavingTolerance) * .5f;
 	Proximity->SetRelativeLocation(FVector(0, 0, UW::Lamp::Height - HalfHeight));
 	Proximity->SetBoxExtent(FVector(Radius, Radius, HalfHeight));
@@ -107,7 +75,7 @@ void AUWFeedingLamp::ConfigureFixture()
 	SetOutput(LitTint, 1.f);
 }
 
-void AUWFeedingLamp::BeginPlay()
+void UUWFeedingLamp::BeginPlay()
 {
 	Super::BeginPlay();
 	bEndingPlay = false;
@@ -115,70 +83,73 @@ void AUWFeedingLamp::BeginPlay()
 	LastInvestigator.Reset();
 	Phase = EUWLampPhase::Lit;
 	CycleNumber = 0;
-	ConfigureFixture();
-	Abilities->InitAbilityActorInfo(this, this);
-	if (HasAuthority() && ensureMsgf(FeedingAbility, TEXT("Assign the lamp ability in %s"), *GetName()))
+	auto* Pawn = Cast<APawn>(GetOwner());
+	if (!ensureMsgf(Pawn && HasFixture(), TEXT("Wire the lamp fixture in %s's construction script"), *GetNameSafe(GetOwner())))
 	{
-		CycleHandle = Abilities->GiveAbility(FGameplayAbilitySpec(FeedingAbility, 1));
-		OnActorBeginOverlap.AddUniqueDynamic(this, &ThisClass::WakeForPawn);
-		SetActorTickEnabled(true); // Also handle a player already standing under the lamp.
+		return;
+	}
+	SetOutput(LitTint, 1.f);
+	if (Pawn->HasAuthority())
+	{
+		Pawn->OnActorBeginOverlap.AddUniqueDynamic(this, &ThisClass::WakeForPawn);
+		Pawn->ReceiveControllerChangedDelegate.AddUniqueDynamic(this, &ThisClass::ControllerChanged);
+		SetComponentTickEnabled(true);
 	}
 }
 
-void AUWFeedingLamp::PossessedBy(AController* NewController)
+void UUWFeedingLamp::ControllerChanged(APawn* Pawn, AController* Previous, AController* Current)
 {
-	Super::PossessedBy(NewController);
 	LastBoard.Reset();
-	SetActorTickEnabled(true); // OnPossess initializes the new blackboard after this call.
-}
-
-void AUWFeedingLamp::UnPossessed()
-{
-	if (CycleHandle.IsValid() && !bEndingPlay)
+	if (Previous && !bEndingPlay)
 	{
-		Abilities->CancelAbilityHandle(CycleHandle);
+		// Leave unrelated passive abilities running when only the controller changes.
+		auto* ASC = Pawn->FindComponentByClass<UAbilitySystemComponent>();
+		const auto FeedingClass = GetFeedingAbility();
+		if (ASC && FeedingClass)
+		{
+			ASC->CancelAbility(FeedingClass.GetDefaultObject());
+		}
 	}
-	SetActorTickEnabled(false);
-	LastBoard.Reset();
-	Super::UnPossessed();
+	SetComponentTickEnabled(Current != nullptr && !bEndingPlay);
 }
 
-void AUWFeedingLamp::EndPlay(const EEndPlayReason::Type Reason)
+void UUWFeedingLamp::EndPlay(const EEndPlayReason::Type Reason)
 {
 	bEndingPlay = true;
-	OnActorBeginOverlap.RemoveDynamic(this, &ThisClass::WakeForPawn);
-	SetActorTickEnabled(false);
-	Filament->Stop();
-	if (CycleHandle.IsValid())
+	if (auto* Pawn = Cast<APawn>(GetOwner()))
 	{
-		const FGameplayAbilitySpec* Spec = Abilities->FindAbilitySpecFromHandle(CycleHandle);
-		if (Spec && Spec->IsActive())
-		{
-			Abilities->CancelAbilityHandle(CycleHandle);
-		}
-		Abilities->ClearAbility(CycleHandle);
-		CycleHandle = {};
+		Pawn->OnActorBeginOverlap.RemoveDynamic(this, &ThisClass::WakeForPawn);
+		Pawn->ReceiveControllerChangedDelegate.RemoveDynamic(this, &ThisClass::ControllerChanged);
+	}
+	SetComponentTickEnabled(false);
+	if (IsValid(Filament))
+	{
+		Filament->Stop();
 	}
 	Super::EndPlay(Reason);
 }
 
-void AUWFeedingLamp::WakeForPawn(AActor* Overlapped, AActor* Other)
+void UUWFeedingLamp::WakeForPawn(AActor* Overlapped, AActor* Other)
 {
-	if (!bEndingPlay && GetController() && Other && Other->IsA<AUWInvestigatorCharacter>())
+	if (!bEndingPlay && GetOwner<APawn>()->GetController() && Other && Other->IsA<AUWInvestigatorCharacter>())
 	{
-		SetActorTickEnabled(true);
+		SetComponentTickEnabled(true);
 	}
 }
 
-bool AUWFeedingLamp::IsInLightPool(FVector Location) const
+bool UUWFeedingLamp::IsInLightPool(FVector Location) const
 {
-	const FVector Local = GetActorTransform().InverseTransformPosition(Location);
+	const FVector Local = GetOwner()->GetActorTransform().InverseTransformPosition(Location);
 	return Local.Z >= -UW::Lamp::PavingTolerance && Local.Z < UW::Lamp::Height
 		&& Local.SizeSquared2D() <= FMath::Square(Radius);
 }
 
-bool AUWFeedingLamp::CollectOccupants(TArray<AUWInvestigatorCharacter*>& Out) const
+bool UUWFeedingLamp::CollectOccupants(TArray<AUWInvestigatorCharacter*>& Out) const
 {
+	if (!IsValid(Proximity))
+	{
+		return false;
+	}
 	TArray<AActor*> Nearby;
 	Proximity->GetOverlappingActors(Nearby, AUWInvestigatorCharacter::StaticClass());
 	for (AActor* Actor : Nearby)
@@ -193,23 +164,23 @@ bool AUWFeedingLamp::CollectOccupants(TArray<AUWInvestigatorCharacter*>& Out) co
 	return !Nearby.IsEmpty();
 }
 
-bool AUWFeedingLamp::HasInvestigatorInLight() const
+bool UUWFeedingLamp::HasInvestigatorInLight() const
 {
 	return !SnapshotLightPool().IsEmpty();
 }
 
-TArray<AUWInvestigatorCharacter*> AUWFeedingLamp::SnapshotLightPool() const
+TArray<AUWInvestigatorCharacter*> UUWFeedingLamp::SnapshotLightPool() const
 {
 	TArray<AUWInvestigatorCharacter*> Occupants;
 	CollectOccupants(Occupants);
 	return Occupants;
 }
 
-void AUWFeedingLamp::PublishReading(AUWInvestigatorCharacter* Investigator)
+void UUWFeedingLamp::PublishReading(AUWInvestigatorCharacter* Investigator)
 {
-	auto* AI = Cast<AAIController>(GetController());
+	auto* AI = Cast<AAIController>(GetOwner<APawn>()->GetController());
 	UBlackboardComponent* Board = AI ? AI->GetBlackboardComponent() : nullptr;
-	if (!Board || bEndingPlay || !CycleHandle.IsValid())
+	if (!Board || bEndingPlay)
 	{
 		return;
 	}
@@ -218,25 +189,30 @@ void AUWFeedingLamp::PublishReading(AUWInvestigatorCharacter* Investigator)
 	{
 		return;
 	}
+	const auto Ability = GetFeedingAbility();
+	if (!Ability)
+	{
+		return; // A child Blueprint may intentionally remove the feeding grant.
+	}
 	LastBoard = Board;
 	LastPhase = Phase;
 	LastInvestigator = Investigator;
-	UpdateLampBlackboard(Board, Investigator, Phase, FMath::Max(.1f, FeedingAbility.GetDefaultObject()->BlackoutSeconds));
+	OnReadingChanged.Broadcast(Board, Investigator, Phase, FMath::Max(.1f, Ability.GetDefaultObject()->BlackoutSeconds));
 }
 
-void AUWFeedingLamp::RefreshReading()
+void UUWFeedingLamp::RefreshReading()
 {
 	// The box only wakes the precise circle test. No decision or ability activation happens here.
 	TArray<AUWInvestigatorCharacter*> Occupants;
 	const bool bNearby = CollectOccupants(Occupants);
-	SetActorTickEnabled(bNearby || Phase == EUWLampPhase::Warning);
+	SetComponentTickEnabled(bNearby || Phase == EUWLampPhase::Warning);
 	PublishReading(Occupants.IsEmpty() ? nullptr : Occupants[0]);
 }
 
-void AUWFeedingLamp::Tick(float DeltaSeconds)
+void UUWFeedingLamp::TickComponent(float DeltaSeconds, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
-	Super::Tick(DeltaSeconds);
-	if (!HasAuthority() || bEndingPlay || !CycleHandle.IsValid())
+	Super::TickComponent(DeltaSeconds, TickType, ThisTickFunction);
+	if (!GetOwner()->HasAuthority() || bEndingPlay || !HasFixture())
 	{
 		return;
 	}
@@ -249,7 +225,7 @@ void AUWFeedingLamp::Tick(float DeltaSeconds)
 	}
 }
 
-void AUWFeedingLamp::SetOutput(const FLinearColor& Tint, float Strength)
+void UUWFeedingLamp::SetOutput(const FLinearColor& Tint, float Strength)
 {
 	Beam->SetLightColor(Tint);
 	Halo->SetLightColor(Tint);
@@ -260,7 +236,7 @@ void AUWFeedingLamp::SetOutput(const FLinearColor& Tint, float Strength)
 	Fixture->SetCustomPrimitiveDataVector4(0, FVector4(Glow.R, Glow.G, Glow.B, 1.f));
 }
 
-void AUWFeedingLamp::PlayCue(USoundBase* Sound, float Duration)
+void UUWFeedingLamp::PlayCue(USoundBase* Sound, float Duration)
 {
 	Filament->Stop();
 	if (Sound)
@@ -271,9 +247,9 @@ void AUWFeedingLamp::PlayCue(USoundBase* Sound, float Duration)
 	}
 }
 
-int32 AUWFeedingLamp::StartWarning(float Seconds)
+int32 UUWFeedingLamp::StartWarning(float Seconds)
 {
-	if (bEndingPlay || Phase != EUWLampPhase::Lit || !CycleHandle.IsValid())
+	if (bEndingPlay || Phase != EUWLampPhase::Lit || !HasFixture())
 	{
 		return INDEX_NONE;
 	}
@@ -288,7 +264,7 @@ int32 AUWFeedingLamp::StartWarning(float Seconds)
 	return StartedCycle;
 }
 
-bool AUWFeedingLamp::CutPower(int32 ExpectedCycle)
+bool UUWFeedingLamp::CutPower(int32 ExpectedCycle)
 {
 	if (bEndingPlay || Phase != EUWLampPhase::Warning || ExpectedCycle != CycleNumber)
 	{
@@ -302,7 +278,7 @@ bool AUWFeedingLamp::CutPower(int32 ExpectedCycle)
 	return !bEndingPlay && Phase == EUWLampPhase::Blackout && ExpectedCycle == CycleNumber;
 }
 
-void AUWFeedingLamp::ConsumeInvestigator(AUWInvestigatorCharacter* Investigator, int32 ExpectedCycle)
+void UUWFeedingLamp::ConsumeInvestigator(AUWInvestigatorCharacter* Investigator, int32 ExpectedCycle)
 {
 	// A listener may have cancelled this activation or removed the lamp since the snapshot.
 	if (!bEndingPlay && Phase == EUWLampPhase::Blackout && ExpectedCycle == CycleNumber)
@@ -315,7 +291,7 @@ void AUWFeedingLamp::ConsumeInvestigator(AUWInvestigatorCharacter* Investigator,
 	}
 }
 
-void AUWFeedingLamp::Relight()
+void UUWFeedingLamp::Relight()
 {
 	if (!bEndingPlay && Phase != EUWLampPhase::Lit)
 	{

@@ -8,6 +8,7 @@
 #include "BehaviorTree/BlackboardData.h"
 #include "BehaviorTree/Tasks/BTTask_Wait.h"
 #include "Anomalies/UWBTTask_WaitForSignal.h"
+#include "Anomalies/UWAnomalyPawn.h"
 #include "Anomalies/UWFeedingLamp.h"
 #include "Anomalies/UWFeedingLampAbility.h"
 #include "Components/SpotLightComponent.h"
@@ -59,27 +60,36 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 		Test.ForwardErrorMessages(this);
 		return false;
 	}
-	TArray<AUWFeedingLamp*> Lamps;
-	for (TActorIterator<AUWFeedingLamp> It(World); It; ++It)
+	TArray<AUWAnomalyPawn*> Lamps;
+	for (TActorIterator<AUWAnomalyPawn> It(World); It; ++It)
 	{
-		Lamps.Add(*It);
+		if (UUWFeedingLamp::FindLamp(*It))
+		{
+			Lamps.Add(*It);
+		}
 	}
 	if (!TestEqual(TEXT("Only the marked lamp spawned"), Lamps.Num(), 1))
 	{
 		return false;
 	}
-	auto* Lamp = Lamps[0];
-	auto* ASC = Lamp->GetAbilitySystemComponent();
+	auto* Actor = Lamps[0];
+	auto* Lamp = UUWFeedingLamp::FindLamp(Actor);
+	auto* ASC = Actor->GetAbilitySystemComponent();
 	auto* Mode = World->GetAuthGameMode<AUWGameMode>();
-	if (!TestNotNull(TEXT("Fixture"), Lamp->Fixture->GetStaticMesh().Get())
-		|| !TestNotNull(TEXT("Ability class"), Lamp->FeedingAbility.Get())
+	if (!TestNotNull(TEXT("Lamp fixture component"), Lamp->Fixture.Get())
+		|| !TestNotNull(TEXT("Fixture"), Lamp->Fixture->GetStaticMesh().Get())
+		|| !TestNotNull(TEXT("Ability class"), Lamp->GetFeedingAbility().Get())
 		|| !TestNotNull(TEXT("Warning sound"), Lamp->WarningSound.Get())
 		|| !TestNotNull(TEXT("Cutout sound"), Lamp->CutoutSound.Get())
 		|| !TestNotNull(TEXT("The actual town game mode"), Mode))
 	{
 		return false;
 	}
-	const auto* Timing = Lamp->FeedingAbility.GetDefaultObject();
+	const auto* ParentBP = Actor->GetClass()->GetSuperClass();
+	TestEqual(TEXT("Lamp directly inherits the shared Blueprint"), ParentBP->GetFName(), FName(TEXT("BP_AnomalyPawn_C")));
+	TestTrue(TEXT("Feeding is a normal manual grant"), Actor->AnomalySetup.InitialAbilities.ContainsByPredicate(
+		[Lamp](const FUWAnomalyAbility& Row) { return Row.Ability == Lamp->GetFeedingAbility() && !Row.bActivateOnSpawn; }));
+	const auto* Timing = Lamp->GetFeedingAbility().GetDefaultObject();
 	const FGameplayTag Busy = FGameplayTag::RequestGameplayTag(TEXT("State.Anomaly.FeedingLamp.Active"));
 	const float R = Lamp->Radius;
 	TestTrue(TEXT("Boundary included"), Lamp->IsInLightPool(Centre + FVector(-R, 0, 92)));
@@ -108,7 +118,7 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 	};
 
 	Advance(.04f);
-	auto* AI = Cast<AAIController>(Lamp->GetController());
+	auto* AI = Cast<AAIController>(Actor->GetController());
 	auto* Tree = AI ? Cast<UBehaviorTreeComponent>(AI->GetBrainComponent()) : nullptr;
 	auto* Board = AI ? AI->GetBlackboardComponent() : nullptr;
 	if (!TestNotNull(TEXT("Lamp AI controller"), AI)
@@ -119,6 +129,7 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	UBehaviorTree* Asset = Tree->GetRootTree();
+	TestTrue(TEXT("The controller used the configured tree"), Actor->AnomalySetup.BehaviorTree == Asset);
 	TestEqual(TEXT("Authored behavior tree"), Asset->GetFName(), FName(TEXT("BT_FeedingLamp")));
 	TestTrue(TEXT("Behavior tree has an editable graph"), Asset->BTGraph && !Asset->BTGraph->Nodes.IsEmpty());
 	auto HasEventGraph = [](const UClass* Class)
@@ -130,8 +141,8 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 		});
 	};
 	TestTrue(TEXT("Controller runs from a Blueprint graph"), HasEventGraph(AI->GetClass()));
-	TestTrue(TEXT("Lamp publishes from a Blueprint graph"), HasEventGraph(Lamp->GetClass()));
-	TestTrue(TEXT("Ability has an editable event graph"), HasEventGraph(Lamp->FeedingAbility.Get()));
+	TestTrue(TEXT("Lamp publishes from a Blueprint graph"), HasEventGraph(Actor->GetClass()));
+	TestTrue(TEXT("Ability has an editable event graph"), HasEventGraph(Lamp->GetFeedingAbility().Get()));
 	TestTrue(TEXT("Per-controller blackboard"), Board->GetBlackboardAsset()
 		&& Board->GetBlackboardAsset() == Asset->BlackboardAsset);
 	TestEqual(TEXT("Recovery time supplied by ability"), Board->GetValueAsFloat(TEXT("BlackoutSeconds")), Timing->BlackoutSeconds);
@@ -166,7 +177,7 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 		Move(N % 2 == 0 ? -R - 100.f : -R + 1.f);
 		Advance(.055f);
 	}
-	TestFalse(TEXT("GAS rejects a second activation"), ASC->TryActivateAbilityByClass(Lamp->FeedingAbility));
+	TestFalse(TEXT("GAS rejects a second activation"), ASC->TryActivateAbilityByClass(Lamp->GetFeedingAbility()));
 	Move(-R - 70.f);
 	Advance(Timing->WarningSeconds - .29f);
 	TestTrue(TEXT("Blackboard cleared on exit, tree owns the blackout wait"),
@@ -190,9 +201,10 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Cancellation did not use a stale target"), Lamp->CycleNumber, 2);
 	// Start two staggered activations. The first tree's signal must never relight the second lamp.
 	constexpr float Separation = 1200.f;
-	auto* Other = World->SpawnActor<AUWFeedingLamp>(Mode->FeedingLampClass, Centre + FVector(Separation, 0, 0),
+	auto* OtherActor = World->SpawnActor<AUWAnomalyPawn>(Mode->FeedingLampClass, Centre + FVector(Separation, 0, 0),
 		FRotator::ZeroRotator);
-	auto* OtherAI = Other ? Cast<AAIController>(Other->GetController()) : nullptr;
+	auto* Other = UUWFeedingLamp::FindLamp(OtherActor);
+	auto* OtherAI = Other ? Cast<AAIController>(OtherActor->GetController()) : nullptr;
 	if (!TestNotNull(TEXT("Second lamp controller"), OtherAI)
 		|| !TestTrue(TEXT("Lamps have distinct brains and blackboards"), OtherAI != AI
 			&& OtherAI->GetBlackboardComponent() && OtherAI->GetBlackboardComponent() != Board
@@ -210,19 +222,24 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 	Advance(Timing->WarningSeconds + Timing->BlackoutSeconds - .4f);
 	TestTrue(TEXT("The first recovery event cannot end the other ability"), Lamp->Phase == EUWLampPhase::Lit
 		&& !ASC->HasMatchingGameplayTag(Busy) && Other->Phase == EUWLampPhase::Blackout
-		&& Other->GetAbilitySystemComponent()->HasMatchingGameplayTag(Busy) && !Player->IsConsumed());
-	Other->GetAbilitySystemComponent()->CancelAllAbilities();
+		&& OtherActor->GetAbilitySystemComponent()->HasMatchingGameplayTag(Busy) && !Player->IsConsumed());
+	OtherActor->GetAbilitySystemComponent()->CancelAllAbilities();
 	Advance(.08f);
 	TestTrue(TEXT("Cancelling a blackout interrupts its wait"), Other->Phase == EUWLampPhase::Lit
-		&& !Other->GetAbilitySystemComponent()->HasMatchingGameplayTag(Busy));
+		&& !OtherActor->GetAbilitySystemComponent()->HasMatchingGameplayTag(Busy));
 	Move(Separation);
 	Advance(.12f);
 	TestTrue(TEXT("New warning before controller detaches"), Other->Phase == EUWLampPhase::Warning);
 	OtherAI->UnPossess();
 	Advance(.08f);
 	TestTrue(TEXT("Detaching the AI cancels the ability"), Other->Phase == EUWLampPhase::Lit
-		&& !Other->GetAbilitySystemComponent()->HasMatchingGameplayTag(Busy));
-	Other->Destroy();
+		&& !OtherActor->GetAbilitySystemComponent()->HasMatchingGameplayTag(Busy));
+	OtherAI->Possess(OtherActor);
+	Advance(.12f);
+	TestTrue(TEXT("Repossessing a lamp starts a fresh cycle for the current occupant"),
+		Other->Phase == EUWLampPhase::Warning && Other->CycleNumber == 3
+		&& OtherActor->GetAbilitySystemComponent()->HasMatchingGameplayTag(Busy));
+	OtherActor->Destroy();
 
 	// Force an early phase change while the warning task is still alive.
 	Move(0);
@@ -240,7 +257,7 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Staying is lethal"), Lamp->Phase == EUWLampPhase::Blackout && Player->IsConsumed()
 		&& !Player->IsActorTickEnabled() && !Player->GetActorEnableCollision());
 	TestFalse(TEXT("One death per investigator"), Mode->ConsumeInvestigator(Player));
-	Lamp->Destroy();
+	Actor->Destroy();
 	Advance(1.7f);
 	auto* Next = Cast<AUWInvestigatorCharacter>(Controller->GetPawn());
 	TestTrue(TEXT("A new investigator can play even after the lamp is gone"), Next && Next != Player

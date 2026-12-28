@@ -1,20 +1,16 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "AbilitySystemInterface.h"
-#include "GameplayAbilitySpecHandle.h"
-#include "GameFramework/Pawn.h"
+#include "Components/ActorComponent.h"
 #include "UWFeedingLamp.generated.h"
 
 class AUWInvestigatorCharacter;
 class UAudioComponent;
 class UBlackboardComponent;
 class UBoxComponent;
-class UCapsuleComponent;
 class UPointLightComponent;
 class USpotLightComponent;
 class USoundBase;
-class UStaticMesh;
 class UStaticMeshComponent;
 class UUWFeedingLampAbility;
 
@@ -29,24 +25,35 @@ enum class EUWLampPhase : uint8
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FUWLampPhaseChanged, EUWLampPhase, Phase);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FUWLampConsumed, AUWInvestigatorCharacter*, Investigator);
 
-/** Origin is the centre of the pool at paving height. The post is off the player's path. */
-UCLASS(Abstract, Blueprintable)
-class THEUNWRITTENRULES_API AUWFeedingLamp : public APawn, public IAbilitySystemInterface
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_FourParams(FUWLampReading, UBlackboardComponent*, Board,
+	AUWInvestigatorCharacter*, Investigator, EUWLampPhase, CurrentPhase, float, BlackoutSeconds);
+
+/** Lamp-only perception and presentation. BP_FeedingLamp owns the geometry and all GAS configuration. */
+UCLASS(ClassGroup=(Anomaly), meta=(BlueprintSpawnableComponent, DisplayName="Feeding Lamp"))
+class THEUNWRITTENRULES_API UUWFeedingLamp : public UActorComponent
 {
 	GENERATED_BODY()
 
 public:
-	AUWFeedingLamp();
-	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
-	virtual void OnConstruction(const FTransform& Transform) override;
-	virtual void Tick(float DeltaSeconds) override;
-	virtual void PossessedBy(AController* NewController) override;
-	virtual void UnPossessed() override;
+	UUWFeedingLamp();
+	virtual void TickComponent(float DeltaSeconds, ELevelTick TickType,
+		FActorComponentTickFunction* ThisTickFunction) override;
 
-	/** BP_FeedingLamp publishes a changed reading to its own controller. */
-	UFUNCTION(BlueprintImplementableEvent, Category="Lamp|Perception")
-	void UpdateLampBlackboard(UBlackboardComponent* Board, AUWInvestigatorCharacter* Investigator,
-		EUWLampPhase CurrentPhase, float BlackoutSeconds);
+	/** Connect the lamp's actual Blueprint components from the construction script. */
+	UFUNCTION(BlueprintCallable, Category="Lamp|Presentation")
+	void ConfigureFixture(UStaticMeshComponent* LampMesh, UBoxComponent* Sensor,
+		USpotLightComponent* LightPool, UPointLightComponent* Glow, UAudioComponent* Audio);
+
+	UPROPERTY(BlueprintAssignable, Category="Lamp|Perception")
+	FUWLampReading OnReadingChanged;
+
+	/** Resolve the lamp action from the owner's GAS grants, independent of list position. */
+	UFUNCTION(BlueprintPure, Category="Lamp|Rule")
+	TSubclassOf<UUWFeedingLampAbility> GetFeedingAbility() const;
+
+	/** Typed lookup for the behavior tree and the ability graph. */
+	UFUNCTION(BlueprintPure, Category="Lamp|Rule")
+	static UUWFeedingLamp* FindLamp(const AActor* Actor);
 
 	/** The tree may run one frame after a blackboard notification. */
 	UFUNCTION(BlueprintPure, Category="Lamp|Perception")
@@ -87,26 +94,17 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Lamp|Rule", meta=(ClampMin="100", ClampMax="400", Units="cm"))
 	float Radius = 300.f;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Lamp|Rule")
-	TSubclassOf<UUWFeedingLampAbility> FeedingAbility;
-
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Lamp|Components")
-	TObjectPtr<UAbilitySystemComponent> Abilities;
-
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Lamp|Components")
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Lamp|Components")
 	TObjectPtr<UStaticMeshComponent> Fixture;
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Lamp|Components")
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Lamp|Components")
 	TObjectPtr<USpotLightComponent> Beam;
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Lamp|Components")
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Lamp|Components")
 	TObjectPtr<UPointLightComponent> Halo;
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Lamp|Components")
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Lamp|Components")
 	TObjectPtr<UAudioComponent> Filament;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Lamp|Presentation")
-	TObjectPtr<UStaticMesh> FixtureMesh;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Lamp|Presentation")
 	TObjectPtr<USoundBase> WarningSound;
@@ -118,10 +116,7 @@ protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Lamp|Components")
-	TObjectPtr<UCapsuleComponent> Post;
-
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Lamp|Components")
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Lamp|Components")
 	TObjectPtr<UBoxComponent> Proximity;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Lamp|Presentation", meta=(ClampMin="0"))
@@ -141,14 +136,16 @@ private:
 	UFUNCTION()
 	void WakeForPawn(AActor* Overlapped, AActor* Other);
 
-	void ConfigureFixture();
+	UFUNCTION()
+	void ControllerChanged(APawn* Pawn, AController* Previous, AController* Current);
+
+	bool HasFixture() const;
 	void SetOutput(const FLinearColor& Tint, float Strength);
 	void PublishReading(AUWInvestigatorCharacter* Investigator);
 	void RefreshReading();
 	void PlayCue(USoundBase* Sound, float Duration = 0.f);
 	bool CollectOccupants(TArray<AUWInvestigatorCharacter*>& Out) const;
 
-	FGameplayAbilitySpecHandle CycleHandle;
 	TWeakObjectPtr<UBlackboardComponent> LastBoard;
 	TWeakObjectPtr<AUWInvestigatorCharacter> LastInvestigator;
 	EUWLampPhase LastPhase = EUWLampPhase::Lit;

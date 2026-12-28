@@ -20,7 +20,16 @@ UUWFeedingLampAbility::UUWFeedingLampAbility()
 	ActivationBlockedTags.AddTag(UW::Lamp::Busy);
 }
 
-AUWFeedingLamp* UUWFeedingLampAbility::GetLamp() const
+bool UUWFeedingLampAbility::CanActivateAbility(const FGameplayAbilitySpecHandle Handle,
+	const FGameplayAbilityActorInfo* ActorInfo, const FGameplayTagContainer* SourceTags,
+	const FGameplayTagContainer* TargetTags, FGameplayTagContainer* OptionalRelevantTags) const
 {
-	return Cast<AUWFeedingLamp>(GetAvatarActorFromActorInfo());
+	const auto* Lamp = ActorInfo ? UUWFeedingLamp::FindLamp(ActorInfo->AvatarActor.Get()) : nullptr;
+	return Lamp && Lamp->Phase == EUWLampPhase::Lit
+		&& Super::CanActivateAbility(Handle, ActorInfo, SourceTags, TargetTags, OptionalRelevantTags);
+}
+
+UUWFeedingLamp* UUWFeedingLampAbility::GetLamp() const
+{
+	return UUWFeedingLamp::FindLamp(GetAvatarActorFromActorInfo());
 }

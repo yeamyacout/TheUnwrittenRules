@@ -4,7 +4,7 @@
 #include "GameFramework/GameModeBase.h"
 #include "UWGameMode.generated.h"
 
-class AUWFeedingLamp;
+class AUWAnomalyPawn;
 class AUWInvestigatorCharacter;
 
 // BP_UWGameMode selects the pawn, controller and encounter classes used by the town.
@@ -20,7 +20,7 @@ public:
 	bool ConsumeInvestigator(AUWInvestigatorCharacter* Investigator);
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Town|Encounters")
-	TSubclassOf<AUWFeedingLamp> FeedingLampClass;
+	TSubclassOf<AUWAnomalyPawn> FeedingLampClass;
 
 protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Town|Encounters")

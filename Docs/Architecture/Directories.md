@@ -6,8 +6,9 @@
 
 | 要找的资源 | 相对路径 |
 | --- | --- |
+| 固定型、移动型怪异父蓝图和共享控制器 | `Anomalies/Shared/BP_AnomalyPawn`、`BP_AnomalyCharacter`、`AIC_Anomaly`。参见[怪异配置说明](AnomalyBases.md) |
 | 食人路灯和它的 GAS 能力 | `Anomalies/StreetLamp/Blueprints/BP_FeedingLamp`、`Anomalies/StreetLamp/Abilities/GA_FeedingLamp` |
-| 食人路灯的行为树、黑板、控制器和任务 | `Anomalies/StreetLamp/AI`，从 `BT_FeedingLamp` 开始 |
+| 食人路灯的行为树、黑板和任务 | `Anomalies/StreetLamp/AI`，从 `BT_FeedingLamp` 开始 |
 | 游戏模式和玩家控制器 | `Core/Framework/BP_UWGameMode`、`Core/Framework/BP_UWPlayerController` |
 | 输入动作和按键映射 | `Core/Input/Actions`、`Core/Input/Contexts/IMC_Exploration` |
 | 街区地图 | `Maps/FirstDistrict/L_LampStreet` |

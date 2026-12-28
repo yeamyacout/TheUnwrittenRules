@@ -1,6 +1,6 @@
 #include "Framework/UWGameMode.h"
 
-#include "Anomalies/UWFeedingLamp.h"
+#include "Anomalies/UWAnomalyPawn.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/TargetPoint.h"
 #include "Engine/World.h"
@@ -21,7 +21,7 @@ void AUWGameMode::StartPlay()
 				FActorSpawnParameters Params;
 				Params.OverrideLevel = It->GetLevel();
 				Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-				GetWorld()->SpawnActor<AUWFeedingLamp>(FeedingLampClass, It->GetActorLocation(), It->GetActorRotation(), Params);
+				GetWorld()->SpawnActor<AUWAnomalyPawn>(FeedingLampClass, It->GetActorLocation(), It->GetActorRotation(), Params);
 			}
 		}
 	}
