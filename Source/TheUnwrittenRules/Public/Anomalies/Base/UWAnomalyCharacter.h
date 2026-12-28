@@ -2,11 +2,12 @@
 
 #include "CoreMinimal.h"
 #include "AbilitySystemInterface.h"
-#include "Anomalies/Components/UWAnomalyComponent.h"
+#include "Anomalies/Types/UWAnomalySetup.h"
 #include "GameFramework/Character.h"
 #include "UWAnomalyCharacter.generated.h"
 
 class UUWAnomalyAttributeSet;
+class UUWAnomalyComponent;
 
 /** Mobile anomaly with the standard capsule, skeletal mesh and CharacterMovement. */
 UCLASS(Abstract, Blueprintable)

@@ -3,6 +3,7 @@
 #include "AbilitySystemComponent.h"
 #include "Anomalies/AI/UWAnomalyAIController.h"
 #include "Anomalies/Attributes/UWAnomalyAttributeSet.h"
+#include "Anomalies/Components/UWAnomalyComponent.h"
 #include "Components/SceneComponent.h"
 
 // 创建固定型怪异的场景根节点并配置 AI 和能力组件。

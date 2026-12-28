@@ -1,6 +1,7 @@
 #include "Modules/ModuleManager.h"
 
-#include "Anomalies/Components/UWAnomalyComponent.h"
+#include "GAS/Types/UWAbilityGrant.h"
+#include "GAS/Types/UWEffectGrant.h"
 #include "DetailWidgetRow.h"
 #include "IDetailChildrenBuilder.h"
 #include "IPropertyTypeCustomization.h"
@@ -65,8 +66,8 @@ namespace UW::Anomalies
 						return MakeShared<FGrantDetails>(Field);
 					}));
 			};
-			Register(FUWAnomalyAbility::StaticStruct(), GET_MEMBER_NAME_CHECKED(FUWAnomalyAbility, Ability));
-			Register(FUWAnomalyEffect::StaticStruct(), GET_MEMBER_NAME_CHECKED(FUWAnomalyEffect, Effect));
+			Register(FUWAbilityGrant::StaticStruct(), GET_MEMBER_NAME_CHECKED(FUWAbilityGrant, Ability));
+			Register(FUWEffectGrant::StaticStruct(), GET_MEMBER_NAME_CHECKED(FUWEffectGrant, Effect));
 		}
 
 		// 注销能力和效果配置行的自定义布局。
@@ -74,8 +75,8 @@ namespace UW::Anomalies
 		{
 			if (auto* Editor = FModuleManager::GetModulePtr<FPropertyEditorModule>("PropertyEditor"))
 			{
-				Editor->UnregisterCustomPropertyTypeLayout(FUWAnomalyAbility::StaticStruct()->GetFName());
-				Editor->UnregisterCustomPropertyTypeLayout(FUWAnomalyEffect::StaticStruct()->GetFName());
+				Editor->UnregisterCustomPropertyTypeLayout(FUWAbilityGrant::StaticStruct()->GetFName());
+				Editor->UnregisterCustomPropertyTypeLayout(FUWEffectGrant::StaticStruct()->GetFName());
 			}
 		}
 	};

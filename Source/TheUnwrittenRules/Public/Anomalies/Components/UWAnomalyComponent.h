@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "ActiveGameplayEffectHandle.h"
+#include "Anomalies/Types/UWAnomalySetup.h"
 #include "Components/ActorComponent.h"
 #include "GameplayAbilitySpecHandle.h"
 #include "GameplayTagContainer.h"
@@ -9,66 +10,6 @@
 
 class UAbilitySystemComponent;
 class UBehaviorTree;
-class UGameplayAbility;
-class UGameplayEffect;
-
-USTRUCT(BlueprintType)
-struct THEUNWRITTENRULES_API FUWAnomalyAbility
-{
-	GENERATED_BODY()
-
-	/** Any Gameplay Ability class. A repeated class is granted only once. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ability")
-	TSubclassOf<UGameplayAbility> Ability;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ability", meta=(ClampMin="1"))
-	int32 Level = 1;
-
-	/** Try once after all grants and initial effects. Leave off for tree-driven actions. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ability")
-	bool bActivateOnSpawn = false;
-};
-
-USTRUCT(BlueprintType)
-struct THEUNWRITTENRULES_API FUWAnomalyEffect
-{
-	GENERATED_BODY()
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Effect")
-	TSubclassOf<UGameplayEffect> Effect;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Effect", meta=(ClampMin="1"))
-	float Level = 1.f;
-};
-
-/** The same authoring fields are exposed on the Class Defaults of both pawn families. */
-USTRUCT(BlueprintType)
-struct THEUNWRITTENRULES_API FUWAnomalySetup
-{
-	GENERATED_BODY()
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Anomaly")
-	FName AnomalyId;
-
-	/** Starting value of the GAS Anomaly Level attribute, independent of ability levels. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Anomaly", meta=(ClampMin="1"))
-	int32 AnomalyLevel = 1;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Anomaly", meta=(Categories="Anomaly.Disposition"))
-	FGameplayTag Disposition;
-
-	/** Grant at spawn. Removing a row removes that grant on the next spawn. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Anomaly", meta=(TitleProperty="Ability"))
-	TArray<FUWAnomalyAbility> InitialAbilities;
-
-	/** Apply to self, in order, before activating any startup abilities. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Anomaly", meta=(TitleProperty="Effect"))
-	TArray<FUWAnomalyEffect> InitialEffects;
-
-	/** Optional. The AI controller initializes the tree's own blackboard. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Anomaly")
-	TObjectPtr<UBehaviorTree> BehaviorTree;
-};
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FUWAnomalyReady);
 

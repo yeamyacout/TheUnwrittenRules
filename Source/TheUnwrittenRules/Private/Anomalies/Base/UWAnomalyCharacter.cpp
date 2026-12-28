@@ -3,6 +3,7 @@
 #include "AbilitySystemComponent.h"
 #include "Anomalies/AI/UWAnomalyAIController.h"
 #include "Anomalies/Attributes/UWAnomalyAttributeSet.h"
+#include "Anomalies/Components/UWAnomalyComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
 // 配置移动型怪异的转向、AI 和能力组件。

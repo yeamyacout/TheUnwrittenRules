@@ -9,6 +9,8 @@
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "GameplayEffect.h"
+#include "GAS/Types/UWAbilityGrant.h"
+#include "GAS/Types/UWEffectGrant.h"
 #include "TimerManager.h"
 
 // 关闭共享组件的逐帧更新。
@@ -44,7 +46,7 @@ void UUWAnomalyComponent::InitializeAnomaly(const FUWAnomalySetup& Setup)
 
 	// Grant the entire list first so that a passive can find other abilities regardless of row order.
 	TArray<FGameplayAbilitySpecHandle> Startup;
-	for (const FUWAnomalyAbility& Row : Setup.InitialAbilities)
+	for (const FUWAbilityGrant& Row : Setup.InitialAbilities)
 	{
 		if (!Row.Ability || Row.Ability->HasAnyClassFlags(CLASS_Abstract)
 			|| Abilities->FindAbilitySpecFromClass(Row.Ability))
@@ -67,7 +69,7 @@ void UUWAnomalyComponent::InitializeAnomaly(const FUWAnomalySetup& Setup)
 		}
 	}
 
-	for (const FUWAnomalyEffect& Row : Setup.InitialEffects)
+	for (const FUWEffectGrant& Row : Setup.InitialEffects)
 	{
 		if (!Row.Effect || Row.Effect->HasAnyClassFlags(CLASS_Abstract))
 		{

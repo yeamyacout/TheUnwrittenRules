@@ -19,6 +19,7 @@
 #include "Engine/TargetPoint.h"
 #include "EngineUtils.h"
 #include "Framework/UWGameMode.h"
+#include "GAS/Types/UWAbilityGrant.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerStart.h"
@@ -91,7 +92,7 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Lamp directly inherits the shared Blueprint"), ParentBP->GetFName(), FName(TEXT("BP_AnomalyPawn_C")));
 	TestTrue(TEXT("Feeding is a normal manual grant"), Actor->AnomalySetup.InitialAbilities.ContainsByPredicate(
 		// 检查吞噬能力是否由行为树手动触发。
-		[Lamp](const FUWAnomalyAbility& Row) { return Row.Ability == Lamp->GetFeedingAbility() && !Row.bActivateOnSpawn; }));
+		[Lamp](const FUWAbilityGrant& Row) { return Row.Ability == Lamp->GetFeedingAbility() && !Row.bActivateOnSpawn; }));
 	const auto* Timing = Lamp->GetFeedingAbility().GetDefaultObject();
 	const FGameplayTag Busy = UWGameplayTags::State::Anomaly::FeedingLamp::Active;
 	const float R = Lamp->Radius;

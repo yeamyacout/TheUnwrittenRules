@@ -36,6 +36,8 @@ UUWTestAnomalyEffect::UUWTestAnomalyEffect()
 #include "Anomalies/AI/UWAnomalyAIController.h"
 #include "Anomalies/Base/UWAnomalyCharacter.h"
 #include "Anomalies/Base/UWAnomalyPawn.h"
+#include "Anomalies/Components/UWAnomalyComponent.h"
+#include "Anomalies/Types/UWAnomalySetup.h"
 #include "Anomalies/StreetLamp/UWFeedingLamp.h"
 #include "Anomalies/StreetLamp/Abilities/UWFeedingLampAbility.h"
 #include "BehaviorTree/BehaviorTree.h"

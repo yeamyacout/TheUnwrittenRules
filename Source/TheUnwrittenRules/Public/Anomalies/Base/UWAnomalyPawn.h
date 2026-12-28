@@ -2,11 +2,12 @@
 
 #include "CoreMinimal.h"
 #include "AbilitySystemInterface.h"
-#include "Anomalies/Components/UWAnomalyComponent.h"
+#include "Anomalies/Types/UWAnomalySetup.h"
 #include "GameFramework/Pawn.h"
 #include "UWAnomalyPawn.generated.h"
 
 class UUWAnomalyAttributeSet;
+class UUWAnomalyComponent;
 
 /** Fixed anomaly with a scene root for the Blueprint's own geometry and sensors. */
 UCLASS(Abstract, Blueprintable)
