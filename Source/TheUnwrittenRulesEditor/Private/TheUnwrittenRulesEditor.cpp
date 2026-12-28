@@ -13,8 +13,10 @@ namespace UW::Anomalies
 	class FGrantDetails final : public IPropertyTypeCustomization
 	{
 	public:
+		// 记录当前配置行中用于选择类的字段名。
 		explicit FGrantDetails(FName InClassField) : ClassField(InClassField) {}
 
+		// 在折叠行的标题栏中显示能力或效果的类选择器。
 		virtual void CustomizeHeader(TSharedRef<IPropertyHandle> Row, FDetailWidgetRow& Header,
 			IPropertyTypeCustomizationUtils& Utils) override
 		{
@@ -26,6 +28,7 @@ namespace UW::Anomalies
 			}
 		}
 
+		// 在展开的配置行中显示类选择器以外的字段。
 		virtual void CustomizeChildren(TSharedRef<IPropertyHandle> Row, IDetailChildrenBuilder& Children,
 			IPropertyTypeCustomizationUtils& Utils) override
 		{
@@ -48,12 +51,15 @@ namespace UW::Anomalies
 	class FEditorModule final : public IModuleInterface
 	{
 	public:
+		// 为能力和效果配置行注册详情面板布局。
 		virtual void StartupModule() override
 		{
 			auto& Editor = FModuleManager::LoadModuleChecked<FPropertyEditorModule>("PropertyEditor");
+			// 注册指定结构体的自定义属性布局。
 			auto Register = [&Editor](UScriptStruct* Row, FName Field)
 			{
 				Editor.RegisterCustomPropertyTypeLayout(Row->GetFName(),
+					// 为当前字段创建详情面板布局实例。
 					FOnGetPropertyTypeCustomizationInstance::CreateLambda([Field]() -> TSharedRef<IPropertyTypeCustomization>
 					{
 						return MakeShared<FGrantDetails>(Field);
@@ -63,6 +69,7 @@ namespace UW::Anomalies
 			Register(FUWAnomalyEffect::StaticStruct(), GET_MEMBER_NAME_CHECKED(FUWAnomalyEffect, Effect));
 		}
 
+		// 注销能力和效果配置行的自定义布局。
 		virtual void ShutdownModule() override
 		{
 			if (auto* Editor = FModuleManager::GetModulePtr<FPropertyEditorModule>("PropertyEditor"))

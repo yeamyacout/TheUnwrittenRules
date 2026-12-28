@@ -9,6 +9,7 @@
 
 namespace UW::Animation
 {
+	// 创建编辑器资产并向资产注册表登记。
 	template<class T>
 	T* NewAsset(const FString& PackageName)
 	{
@@ -18,6 +19,7 @@ namespace UW::Animation
 		return Asset;
 	}
 
+	// 将编辑后的资产包保存到磁盘。
 	inline bool Save(UObject* Asset)
 	{
 		UPackage* Package = Asset->GetOutermost();
@@ -28,6 +30,7 @@ namespace UW::Animation
 		return UPackage::SavePackage(Package, Asset, *File, Args);
 	}
 
+	// 按方向和步态生成移动混合空间。
 	// Rows are idle, walk and (standing only) run. The backward pose closes the angle seam.
 	inline UBlendSpace* MakeSpace(const FString& PackageName, USkeletalMesh* Mesh, UAnimSequence* Idle,
 		const TArray<UAnimSequence*>& Walk, const TArray<UAnimSequence*>& Run = {})

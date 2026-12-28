@@ -23,6 +23,7 @@ namespace UW::Animation
 		bool bCrouched;
 		const TCHAR* Name;
 
+		// 将动画分组转换为运动匹配查询条件。
 		FUWMotionQuery Query() const
 		{
 			FUWMotionQuery Result;
@@ -64,6 +65,7 @@ namespace UW::Animation
 		{EUWMotionGait::Run, EUWMotionPhase::HardLand, false, TEXT("Stand_Run_Lands_Heavy")},
 	};
 
+	// 检查姿势搜索索引是否覆盖源动画且数值有效。
 	inline bool VerifyIndex(const UPoseSearchDatabase* DB)
 	{
 		using namespace UE::PoseSearch;
@@ -113,6 +115,7 @@ namespace UW::Animation
 		return true;
 	}
 
+	// 对比索引中的预测速度和动画根运动速度。
 	inline bool HasConsistentVelocity(const UPoseSearchDatabase* DB)
 	{
 		const auto* Channel = DB->Schema->FindFirstChannelOfType<UPoseSearchFeatureChannel_Trajectory>();
@@ -145,6 +148,7 @@ namespace UW::Animation
 		return false;
 	}
 
+	// 为目标骨骼复制并调整姿势搜索配置。
 	// Reuse the sample's actual trajectory, pose, weights and sampling times on Manny.
 	inline UPoseSearchSchema* RetargetSchema(const UPoseSearchSchema* Original, USkeleton* Skeleton,
 		const FString& PackageName)
@@ -168,6 +172,7 @@ namespace UW::Animation
 		return Schema->SchemaCardinality == Original->SchemaCardinality && Save(Schema) ? Schema : nullptr;
 	}
 
+	// 为姿势搜索数据库设置搜索配置和动画条目。
 	inline void ConfigureDatabase(UPoseSearchDatabase* DB, const UPoseSearchDatabase* Original)
 	{
 		DB->BaseCostBias = Original->BaseCostBias;
@@ -185,6 +190,7 @@ namespace UW::Animation
 		DB->KDTreeQueryNumNeighborsWithDuplicates = Original->KDTreeQueryNumNeighborsWithDuplicates;
 	}
 
+	// 给选择表添加绑定到查询字段的枚举筛选列。
 	inline FEnumColumn& AddEnumFilter(FInstancedStruct& Column, FName Name, UEnum* Type)
 	{
 		Column.InitializeAs(FEnumColumn::StaticStruct());
@@ -198,6 +204,7 @@ namespace UW::Animation
 		return Filter;
 	}
 
+	// 为筛选列追加当前行的枚举值。
 	inline void AddEnumCell(FEnumColumn& Filter, uint8 Value)
 	{
 		auto& Cell = Filter.RowValues.AddDefaulted_GetRef();
@@ -206,6 +213,7 @@ namespace UW::Animation
 		Cell.ValueName = Filter.InputValue.Get<FEnumContextProperty>().Binding.Enum->GetNameByValue(Value);
 	}
 
+	// 创建并保存按步态、运动阶段和蹲伏状态筛选的选择表。
 	// Publish the table last. An incomplete import cannot activate the Motion Matching branch.
 	inline bool PublishChooser(const FString& PackageName, TConstArrayView<UPoseSearchDatabase*> Databases)
 	{

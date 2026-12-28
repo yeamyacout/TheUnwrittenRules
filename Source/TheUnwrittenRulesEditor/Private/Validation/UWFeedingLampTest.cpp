@@ -30,6 +30,7 @@
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FUWFeedingLampTest, "TheUnwrittenRules.Anomalies.FeedingLamp",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
+// 验证路灯感知、吞噬、复亮和调查员重生流程。
 bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 {
 	FTestWorldWrapper Test;
@@ -89,6 +90,7 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 	const auto* ParentBP = Actor->GetClass()->GetSuperClass();
 	TestEqual(TEXT("Lamp directly inherits the shared Blueprint"), ParentBP->GetFName(), FName(TEXT("BP_AnomalyPawn_C")));
 	TestTrue(TEXT("Feeding is a normal manual grant"), Actor->AnomalySetup.InitialAbilities.ContainsByPredicate(
+		// 检查吞噬能力是否由行为树手动触发。
 		[Lamp](const FUWAnomalyAbility& Row) { return Row.Ability == Lamp->GetFeedingAbility() && !Row.bActivateOnSpawn; }));
 	const auto* Timing = Lamp->GetFeedingAbility().GetDefaultObject();
 	const FGameplayTag Busy = UWGameplayTags::State::Anomaly::FeedingLamp::Active;
@@ -105,10 +107,12 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	Player->GetCharacterMovement()->DisableMovement();
+	// 将测试调查员移到相对路灯中心的指定位置。
 	auto Move = [&](float X)
 	{
 		Player->SetActorLocation(Centre + FVector(X, 0, 92), false, nullptr, ETeleportType::TeleportPhysics);
 	};
+	// 分帧推进测试世界的模拟时间。
 	auto Advance = [&](float Seconds)
 	{
 		const int32 Steps = FMath::Max(1, FMath::CeilToInt(Seconds * 60.f));
@@ -133,9 +137,11 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("The controller used the configured tree"), Actor->AnomalySetup.BehaviorTree == Asset);
 	TestEqual(TEXT("Authored behavior tree"), Asset->GetFName(), FName(TEXT("BT_FeedingLamp")));
 	TestTrue(TEXT("Behavior tree has an editable graph"), Asset->BTGraph && !Asset->BTGraph->Nodes.IsEmpty());
+	// 检查蓝图是否包含有节点的事件图。
 	auto HasEventGraph = [](const UClass* Class)
 	{
 		const auto* BP = Cast<UBlueprint>(Class->ClassGeneratedBy);
+		// 判断事件图是否存在且包含节点。
 		return BP && BP->UbergraphPages.ContainsByPredicate([](const UEdGraph* Graph)
 		{
 			return Graph && !Graph->Nodes.IsEmpty();

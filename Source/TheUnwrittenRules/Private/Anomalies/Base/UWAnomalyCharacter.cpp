@@ -5,6 +5,7 @@
 #include "Anomalies/Attributes/UWAnomalyAttributeSet.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
+// 配置移动型怪异的转向、AI 和能力组件。
 AUWAnomalyCharacter::AUWAnomalyCharacter()
 {
 	GetCharacterMovement()->bOrientRotationToMovement = true;
@@ -17,11 +18,13 @@ AUWAnomalyCharacter::AUWAnomalyCharacter()
 	AnomalyComponent = CreateDefaultSubobject<UUWAnomalyComponent>(TEXT("AnomalyComponent"));
 }
 
+// 返回当前怪异的能力系统组件。
 UAbilitySystemComponent* AUWAnomalyCharacter::GetAbilitySystemComponent() const
 {
 	return Abilities;
 }
 
+// 等蓝图组件就绪后初始化怪异。
 void AUWAnomalyCharacter::BeginPlay()
 {
 	Super::BeginPlay();
@@ -31,11 +34,13 @@ void AUWAnomalyCharacter::BeginPlay()
 	}
 }
 
+// 将怪异的类默认配置交给共享组件初始化。
 void AUWAnomalyCharacter::ConfigureAnomaly_Implementation()
 {
 	AnomalyComponent->InitializeAnomaly(AnomalySetup);
 }
 
+// 清理当前怪异的初始能力、效果和标签。
 void AUWAnomalyCharacter::EndPlay(const EEndPlayReason::Type Reason)
 {
 	AnomalyComponent->ShutdownAnomaly();

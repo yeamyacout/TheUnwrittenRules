@@ -42,6 +42,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Motion|Stride", meta=(ClampMin="1", Units="cm/s"))
 	float ReferenceCrouchSpeed = 115.f;
 
+	// 检查移动动画资源和混合空间采样是否齐全。
 	bool IsComplete() const;
 
 	// Normalized clip time. Empty curves keep the authored in-place pose on the capsule.
@@ -59,6 +60,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Motion|Vault")
 	FVector2D ReferenceGrip = FVector2D::ZeroVector;
 
+	// 按翻越进度采样动作曲线。
 	// Reconstruct only the visual motion. All inputs and outputs are relative to takeoff.
 	bool SampleVault(float Phase, const FVector& Grip, const FVector& Landing,
 		FVector& Body, FVector& View) const;
@@ -71,8 +73,11 @@ class THEUNWRITTENRULES_API UUWInvestigatorAnimInstance : public UAnimInstance
 	GENERATED_BODY()
 
 public:
+	// 初始化调查员动画状态和运动匹配数据。
 	virtual void NativeInitializeAnimation() override;
+	// 根据角色运动和姿态更新动画参数。
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
+	// 在动画图求值结束后读取本帧匹配的姿势。
 	virtual void NativePostEvaluateAnimation() override;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Motion Matching")
@@ -174,8 +179,11 @@ public:
 	float VaultSeconds = 0.f;
 
 private:
+	// 初始化运动匹配节点和数据库选择表。
 	void InitializeMatching();
+	// 更新预测轨迹并为运动匹配节点选择数据库。
 	void UpdateMatching(const AUWInvestigatorCharacter& Player, float DeltaSeconds);
+	// 根据移动意图和速度判断当前运动阶段。
 	FUWMotionQuery ClassifyMotion(const AUWInvestigatorCharacter& Player, float DeltaSeconds);
 
 	UPROPERTY(Transient)
@@ -203,6 +211,7 @@ class THEUNWRITTENRULES_API UUWInvestigatorViewAnimInstance : public UAnimInstan
 	GENERATED_BODY()
 
 public:
+	// 根据全身动画的蹲伏与翻越权重调整第一人称站姿。
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
 
 	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|View")

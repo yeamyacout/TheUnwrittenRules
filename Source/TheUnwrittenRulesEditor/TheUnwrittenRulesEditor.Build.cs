@@ -2,6 +2,7 @@ using UnrealBuildTool;
 
 public class TheUnwrittenRulesEditor : ModuleRules
 {
+	// 配置编辑器工具和自动化测试的模块依赖。
 	public TheUnwrittenRulesEditor(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;

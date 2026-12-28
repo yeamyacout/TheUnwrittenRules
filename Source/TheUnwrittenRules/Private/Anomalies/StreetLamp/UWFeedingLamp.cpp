@@ -21,6 +21,7 @@ namespace UW::Lamp
 	constexpr float PavingTolerance = 15.f;
 }
 
+// 设置路灯按需在物理更新后检测光圈。
 UUWFeedingLamp::UUWFeedingLamp()
 {
 	PrimaryComponentTick.bCanEverTick = true;
@@ -28,11 +29,13 @@ UUWFeedingLamp::UUWFeedingLamp()
 	PrimaryComponentTick.TickGroup = TG_PostPhysics;
 }
 
+// 在指定对象上查找食人路灯组件。
 UUWFeedingLamp* UUWFeedingLamp::FindLamp(const AActor* Actor)
 {
 	return IsValid(Actor) ? Actor->FindComponentByClass<UUWFeedingLamp>() : nullptr;
 }
 
+// 从已授予的能力中查找吞噬能力类。
 TSubclassOf<UUWFeedingLampAbility> UUWFeedingLamp::GetFeedingAbility() const
 {
 	const AActor* Owner = GetOwner();
@@ -49,11 +52,13 @@ TSubclassOf<UUWFeedingLampAbility> UUWFeedingLamp::GetFeedingAbility() const
 	return nullptr;
 }
 
+// 检查灯具、感应区、光源和音频组件是否齐全。
 bool UUWFeedingLamp::HasFixture() const
 {
 	return IsValid(Fixture) && IsValid(Proximity) && IsValid(Beam) && IsValid(Halo) && IsValid(Filament);
 }
 
+// 绑定灯具组件，并按光圈半径调整感应范围和灯光锥角。
 void UUWFeedingLamp::ConfigureFixture(UStaticMeshComponent* LampMesh, UBoxComponent* Sensor,
 	USpotLightComponent* LightPool, UPointLightComponent* Glow, UAudioComponent* Audio)
 {
@@ -75,6 +80,7 @@ void UUWFeedingLamp::ConfigureFixture(UStaticMeshComponent* LampMesh, UBoxCompon
 	SetOutput(LitTint, 1.f);
 }
 
+// 初始化灯光并绑定调查员进入和控制器切换事件。
 void UUWFeedingLamp::BeginPlay()
 {
 	Super::BeginPlay();
@@ -97,6 +103,7 @@ void UUWFeedingLamp::BeginPlay()
 	}
 }
 
+// 切换控制器时取消吞噬并重置黑板缓存。
 void UUWFeedingLamp::ControllerChanged(APawn* Pawn, AController* Previous, AController* Current)
 {
 	LastBoard.Reset();
@@ -113,6 +120,7 @@ void UUWFeedingLamp::ControllerChanged(APawn* Pawn, AController* Previous, ACont
 	SetComponentTickEnabled(Current != nullptr && !bEndingPlay);
 }
 
+// 解除路灯事件监听并停止检测和音效。
 void UUWFeedingLamp::EndPlay(const EEndPlayReason::Type Reason)
 {
 	bEndingPlay = true;
@@ -129,6 +137,7 @@ void UUWFeedingLamp::EndPlay(const EEndPlayReason::Type Reason)
 	Super::EndPlay(Reason);
 }
 
+// 调查员靠近时唤醒路灯的光圈检测。
 void UUWFeedingLamp::WakeForPawn(AActor* Overlapped, AActor* Other)
 {
 	if (!bEndingPlay && GetOwner<APawn>()->GetController() && Other && Other->IsA<AUWInvestigatorCharacter>())
@@ -137,6 +146,7 @@ void UUWFeedingLamp::WakeForPawn(AActor* Overlapped, AActor* Other)
 	}
 }
 
+// 判断指定位置是否处于灯下的有效高度和半径内。
 bool UUWFeedingLamp::IsInLightPool(FVector Location) const
 {
 	const FVector Local = GetOwner()->GetActorTransform().InverseTransformPosition(Location);
@@ -144,6 +154,7 @@ bool UUWFeedingLamp::IsInLightPool(FVector Location) const
 		&& Local.SizeSquared2D() <= FMath::Square(Radius);
 }
 
+// 收集光圈内的有效调查员，并返回感应区内是否还有候选人。
 bool UUWFeedingLamp::CollectOccupants(TArray<AUWInvestigatorCharacter*>& Out) const
 {
 	if (!IsValid(Proximity))
@@ -164,11 +175,13 @@ bool UUWFeedingLamp::CollectOccupants(TArray<AUWInvestigatorCharacter*>& Out) co
 	return !Nearby.IsEmpty();
 }
 
+// 检查此刻是否有调查员位于光圈内。
 bool UUWFeedingLamp::HasInvestigatorInLight() const
 {
 	return !SnapshotLightPool().IsEmpty();
 }
 
+// 重新采样并返回当前光圈内的调查员列表。
 TArray<AUWInvestigatorCharacter*> UUWFeedingLamp::SnapshotLightPool() const
 {
 	TArray<AUWInvestigatorCharacter*> Occupants;
@@ -176,6 +189,7 @@ TArray<AUWInvestigatorCharacter*> UUWFeedingLamp::SnapshotLightPool() const
 	return Occupants;
 }
 
+// 目标、阶段或黑板变化时通知蓝图更新黑板。
 void UUWFeedingLamp::PublishReading(AUWInvestigatorCharacter* Investigator)
 {
 	auto* AI = Cast<AAIController>(GetOwner<APawn>()->GetController());
@@ -200,6 +214,7 @@ void UUWFeedingLamp::PublishReading(AUWInvestigatorCharacter* Investigator)
 	OnReadingChanged.Broadcast(Board, Investigator, Phase, FMath::Max(.1f, Ability.GetDefaultObject()->BlackoutSeconds));
 }
 
+// 更新光圈内的目标，并决定是否继续逐帧检测。
 void UUWFeedingLamp::RefreshReading()
 {
 	// The box only wakes the precise circle test. No decision or ability activation happens here.
@@ -209,6 +224,7 @@ void UUWFeedingLamp::RefreshReading()
 	PublishReading(Occupants.IsEmpty() ? nullptr : Occupants[0]);
 }
 
+// 刷新光圈检测并在预警期间控制灯光闪烁。
 void UUWFeedingLamp::TickComponent(float DeltaSeconds, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaSeconds, TickType, ThisTickFunction);
@@ -225,6 +241,7 @@ void UUWFeedingLamp::TickComponent(float DeltaSeconds, ELevelTick TickType, FAct
 	}
 }
 
+// 调整主光、光晕和灯具材质的发光强度与颜色。
 void UUWFeedingLamp::SetOutput(const FLinearColor& Tint, float Strength)
 {
 	Beam->SetLightColor(Tint);
@@ -236,6 +253,7 @@ void UUWFeedingLamp::SetOutput(const FLinearColor& Tint, float Strength)
 	Fixture->SetCustomPrimitiveDataVector4(0, FVector4(Glow.R, Glow.G, Glow.B, 1.f));
 }
 
+// 播放路灯音效并按指定时长调整音高。
 void UUWFeedingLamp::PlayCue(USoundBase* Sound, float Duration)
 {
 	Filament->Stop();
@@ -247,6 +265,7 @@ void UUWFeedingLamp::PlayCue(USoundBase* Sound, float Duration)
 	}
 }
 
+// 开始新一轮预警并返回轮次编号。
 int32 UUWFeedingLamp::StartWarning(float Seconds)
 {
 	if (bEndingPlay || Phase != EUWLampPhase::Lit || !HasFixture())
@@ -264,6 +283,7 @@ int32 UUWFeedingLamp::StartWarning(float Seconds)
 	return StartedCycle;
 }
 
+// 核对当前预警轮次后熄灯并通知阶段变化。
 bool UUWFeedingLamp::CutPower(int32 ExpectedCycle)
 {
 	if (bEndingPlay || Phase != EUWLampPhase::Warning || ExpectedCycle != CycleNumber)
@@ -278,6 +298,7 @@ bool UUWFeedingLamp::CutPower(int32 ExpectedCycle)
 	return !bEndingPlay && Phase == EUWLampPhase::Blackout && ExpectedCycle == CycleNumber;
 }
 
+// 仅在本轮熄灯仍有效时结算调查员死亡。
 void UUWFeedingLamp::ConsumeInvestigator(AUWInvestigatorCharacter* Investigator, int32 ExpectedCycle)
 {
 	// A listener may have cancelled this activation or removed the lamp since the snapshot.
@@ -291,6 +312,7 @@ void UUWFeedingLamp::ConsumeInvestigator(AUWInvestigatorCharacter* Investigator,
 	}
 }
 
+// 恢复常亮状态并重新检测灯下目标。
 void UUWFeedingLamp::Relight()
 {
 	if (!bEndingPlay && Phase != EUWLampPhase::Lit)

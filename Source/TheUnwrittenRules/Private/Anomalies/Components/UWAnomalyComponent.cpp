@@ -11,11 +11,13 @@
 #include "GameplayEffect.h"
 #include "TimerManager.h"
 
+// 关闭共享组件的逐帧更新。
 UUWAnomalyComponent::UUWAnomalyComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
 }
 
+// 设置等级和立场，授予能力、应用效果并启动行为树。
 void UUWAnomalyComponent::InitializeAnomaly(const FUWAnomalySetup& Setup)
 {
 	auto* Pawn = CastChecked<APawn>(GetOwner());
@@ -104,6 +106,7 @@ void UUWAnomalyComponent::InitializeAnomaly(const FUWAnomalySetup& Setup)
 	}
 }
 
+// 让当前 AI 控制器运行配置的行为树。
 void UUWAnomalyComponent::StartBehavior()
 {
 	const auto* Pawn = CastChecked<APawn>(GetOwner());
@@ -122,6 +125,7 @@ void UUWAnomalyComponent::StartBehavior()
 	}
 }
 
+// 刷新能力关联信息，等新控制器接管后再启动行为树。
 void UUWAnomalyComponent::ControllerChanged(APawn* Pawn, AController* Previous, AController* Current)
 {
 	Abilities->RefreshAbilityActorInfo();
@@ -134,11 +138,13 @@ void UUWAnomalyComponent::ControllerChanged(APawn* Pawn, AController* Previous, 
 	}
 }
 
+// 读取效果生效后的怪异等级。
 float UUWAnomalyComponent::GetAnomalyLevel() const
 {
 	return Abilities ? Abilities->GetNumericAttribute(UUWAnomalyAttributeSet::GetAnomalyLevelAttribute()) : 0.f;
 }
 
+// 解除控制器监听并回收本组件授予的能力、效果和标签。
 void UUWAnomalyComponent::ShutdownAnomaly()
 {
 	if (!Abilities)

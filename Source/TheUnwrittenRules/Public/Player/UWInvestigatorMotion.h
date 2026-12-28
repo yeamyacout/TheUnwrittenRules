@@ -85,6 +85,8 @@ struct THEUNWRITTENRULES_API FUWMotionQuery
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion")
 	bool bCrouched = false;
 
+	// 根据运动查询条件从选择表中获取姿势搜索数据库。
 	bool Choose(const UChooserTable* Table, TArray<TObjectPtr<UPoseSearchDatabase>>& Out) const;
+	// 比较两组运动查询条件是否一致。
 	bool operator==(const FUWMotionQuery&) const = default;
 };

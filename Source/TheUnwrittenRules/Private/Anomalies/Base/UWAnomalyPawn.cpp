@@ -5,6 +5,7 @@
 #include "Anomalies/Attributes/UWAnomalyAttributeSet.h"
 #include "Components/SceneComponent.h"
 
+// 创建固定型怪异的场景根节点并配置 AI 和能力组件。
 AUWAnomalyPawn::AUWAnomalyPawn()
 {
 	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Root")));
@@ -19,11 +20,13 @@ AUWAnomalyPawn::AUWAnomalyPawn()
 	AnomalyComponent = CreateDefaultSubobject<UUWAnomalyComponent>(TEXT("AnomalyComponent"));
 }
 
+// 返回当前怪异的能力系统组件。
 UAbilitySystemComponent* AUWAnomalyPawn::GetAbilitySystemComponent() const
 {
 	return Abilities;
 }
 
+// 等蓝图组件就绪后初始化怪异。
 void AUWAnomalyPawn::BeginPlay()
 {
 	Super::BeginPlay();
@@ -33,11 +36,13 @@ void AUWAnomalyPawn::BeginPlay()
 	}
 }
 
+// 将怪异的类默认配置交给共享组件初始化。
 void AUWAnomalyPawn::ConfigureAnomaly_Implementation()
 {
 	AnomalyComponent->InitializeAnomaly(AnomalySetup);
 }
 
+// 清理当前怪异的初始能力、效果和标签。
 void AUWAnomalyPawn::EndPlay(const EEndPlayReason::Type Reason)
 {
 	AnomalyComponent->ShutdownAnomaly();

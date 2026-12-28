@@ -24,10 +24,12 @@ namespace UW::Animation
 	{
 		TRefCountPtr<UE::PackageName::IMountPoint> Mount;
 
+		// 临时挂载示例工程的指定资源目录。
 		FSampleMount(const FString& Root, const FString& ExternalContent)
 		{
 			Mount = FPackageName::RegisterMountPoint(Root, ExternalContent / Root.RightChop(6));
 		}
+		// 释放导入期间注册的临时挂载点。
 		~FSampleMount()
 		{
 			if (Mount)
@@ -37,6 +39,7 @@ namespace UW::Animation
 		}
 	};
 
+	// 根据包路径加载指定类型的资源。
 	template<typename T>
 	T* Load(const FString& Package)
 	{
@@ -50,6 +53,7 @@ namespace UW::Animation
 		FVector Previous[2]{};
 		TArray<FVector> Contacts;
 
+		// 记录脚尖连续贴地时的移动速度。
 		void Sample(int32 Side, const FVector& Toe, double FramesPerSecond, bool bFirst)
 		{
 			if (!bFirst && Toe.Z < 5.0 && Previous[Side].Z < 5.0)
@@ -59,6 +63,7 @@ namespace UW::Animation
 			Previous[Side] = Toe;
 		}
 
+		// 结合脚尖接触速度和根运动估算步幅速度。
 		double Speed(const FVector& Travel, double Seconds) const
 		{
 			const double Nominal = Travel.Size2D() / Seconds;
@@ -88,6 +93,7 @@ namespace UW::Animation
 		FRuntimeVectorCurve WarpTrack;
 		FVector2D ReferenceGrip = FVector2D::ZeroVector;
 
+		// 在指定动作进度写入向量曲线的关键帧。
 		static void AddKey(FRuntimeVectorCurve& Curve, float Phase, const FVector& Value)
 		{
 			for (int32 Axis = 0; Axis < 3; ++Axis)
@@ -96,6 +102,7 @@ namespace UW::Animation
 			}
 		}
 
+		// 记录翻越过程中的位移与头部偏移曲线。
 		// The standing hurdle has a two-hand plant followed by a two-foot landing. Keep the
 		// motion in clip space until we know which rail (height, reach and depth) we are crossing.
 		void RecordVaultKey(int32 Index, int32 Last, const FVector& Travel, const FVector& HeadOffset)
@@ -109,6 +116,7 @@ namespace UW::Animation
 			AddKey(WarpTrack, Phase, FVector(Reach - Land, Lift - Land, Land));
 		}
 
+		// 加载动画重定向所需的骨骼和资源。
 		bool Initialize()
 		{
 			Source = Load<USkeletalMesh>(SourceRoot + TEXT("Meshes/SKM_UEFN_Mannequin"));
@@ -128,6 +136,7 @@ namespace UW::Animation
 			return Processor.IsInitialized();
 		}
 
+		// 重定向指定动画并按需要调整移动速度和翻越数据。
 		UAnimSequence* Import(const FString& Clip, float DesiredSpeed = 0.f, bool bVault = false, UAnimSequence* MatchingClip = nullptr)
 		{
 			UAnimSequence* Input = MatchingClip ? MatchingClip : Load<UAnimSequence>(SourceRoot + TEXT("Animations/") + Clip);
@@ -294,6 +303,7 @@ namespace UW::Animation
 			return Save(Output) ? Output : nullptr;
 		}
 
+		// 生成调查员的基础移动和翻越动画资源。
 		bool Build()
 		{
 			UAnimSequence* Vault = Import(TEXT("Traversal/Hurdle/M_Neutral_Traversal_Hurdle_1_0_stand_F_V2_Lfoot"), 0.f, true);
@@ -337,6 +347,7 @@ namespace UW::Animation
 		}
 	};
 
+	// 构建运动匹配数据库及其选择表。
 	bool BuildMatching(FMotionImporter& Importer, const FString& Chooser)
 	{
 		const FString DataRoot = MatchingPath + TEXT("Search/");
@@ -439,6 +450,7 @@ namespace UW::Animation
 	}
 }
 
+// 设置动画导入命令的运行环境。
 UUWImportGaspCommandlet::UUWImportGaspCommandlet()
 {
 	IsEditor = true;
@@ -447,6 +459,7 @@ UUWImportGaspCommandlet::UUWImportGaspCommandlet()
 	LogToConsole = true;
 }
 
+// 解析导入参数并执行动画资源构建。
 int32 UUWImportGaspCommandlet::Main(const FString& Params)
 {
 	using namespace UW::Animation;

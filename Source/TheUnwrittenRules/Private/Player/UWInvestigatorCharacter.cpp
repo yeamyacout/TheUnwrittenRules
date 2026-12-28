@@ -10,6 +10,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Player/UWInvestigatorAnimInstance.h"
 
+// 配置调查员的移动、第一人称镜头和全身网格。
 AUWInvestigatorCharacter::AUWInvestigatorCharacter()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -50,6 +51,7 @@ AUWInvestigatorCharacter::AUWInvestigatorCharacter()
 	FirstPersonCamera->FirstPersonScale = 0.65f;
 }
 
+// 在组件就绪后完成第一人称身体的显示设置。
 void AUWInvestigatorCharacter::PostInitializeComponents()
 {
 	Super::PostInitializeComponents();
@@ -61,6 +63,7 @@ void AUWInvestigatorCharacter::PostInitializeComponents()
 	GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
 }
 
+// 标记调查员已死亡并停止移动与碰撞。
 void AUWInvestigatorCharacter::MarkConsumed()
 {
 	bConsumed = true;
@@ -74,6 +77,7 @@ void AUWInvestigatorCharacter::MarkConsumed()
 	SetActorEnableCollision(false);
 }
 
+// 失去控制时重置调查员的操作状态。
 void AUWInvestigatorCharacter::UnPossessed()
 {
 	bSprintHeld = false;
@@ -82,6 +86,7 @@ void AUWInvestigatorCharacter::UnPossessed()
 	Super::UnPossessed();
 }
 
+// 将移动输入转换为角色的前后和左右移动。
 void AUWInvestigatorCharacter::MoveInvestigator(FVector2D Axis)
 {
 	if (bVaulting)
@@ -92,12 +97,14 @@ void AUWInvestigatorCharacter::MoveInvestigator(FVector2D Axis)
 	AddMovementInput(GetActorRightVector(), Axis.X);
 }
 
+// 根据视角输入调整水平朝向和俯仰角。
 void AUWInvestigatorCharacter::LookAround(FVector2D Axis)
 {
 	AddControllerYawInput(Axis.X * MouseSensitivity);
 	AddControllerPitchInput(Axis.Y * MouseSensitivity);
 }
 
+// 根据按键状态请求蹲下或起身。
 void AUWInvestigatorCharacter::SetCrouchHeld(bool bHeld)
 {
 	if (!bHeld)
@@ -110,6 +117,7 @@ void AUWInvestigatorCharacter::SetCrouchHeld(bool bHeld)
 	}
 }
 
+// 每帧更新调查员的体力、姿态和翻越过程。
 void AUWInvestigatorCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -121,6 +129,7 @@ void AUWInvestigatorCharacter::Tick(float DeltaSeconds)
 	UpdateStance(DeltaSeconds);
 }
 
+// 翻越时根据当前视角平滑调整镜头下俯角度。
 void AUWInvestigatorCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
 	Super::CalcCamera(DeltaTime, OutResult);
@@ -133,6 +142,7 @@ void AUWInvestigatorCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& Out
 	}
 }
 
+// 进入蹲伏时补偿胶囊高度变化。
 void AUWInvestigatorCharacter::OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
 {
 	Super::OnStartCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
@@ -140,12 +150,14 @@ void AUWInvestigatorCharacter::OnStartCrouch(float HalfHeightAdjust, float Scale
 	UpdateStance(0.f);
 }
 
+// 起身时补偿胶囊高度变化。
 void AUWInvestigatorCharacter::OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
 {
 	Super::OnEndCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
 	UpdateStance(0.f);
 }
 
+// 平滑更新蹲伏进度和镜头高度。
 void AUWInvestigatorCharacter::UpdateStance(float DeltaSeconds)
 {
 	// Cancel the instantaneous capsule recentering; the camera follows the same curve as the body.
@@ -173,6 +185,7 @@ void AUWInvestigatorCharacter::UpdateStance(float DeltaSeconds)
 	StanceRoot->SetRelativeLocation(Offset);
 }
 
+// 返回调查员当前的移动步态。
 float AUWInvestigatorCharacter::GetGait(float Speed) const
 {
 	if (Speed <= WalkSpeed)
@@ -182,6 +195,7 @@ float AUWInvestigatorCharacter::GetGait(float Speed) const
 	return 1.f + FMath::Clamp((Speed - WalkSpeed) / FMath::Max(1.f, SprintSpeed - WalkSpeed), 0.f, 1.f);
 }
 
+// 根据冲刺状态消耗或恢复体力并更新力竭状态。
 void AUWInvestigatorCharacter::UpdateStamina(float DeltaSeconds)
 {
 	UCharacterMovementComponent* Movement = GetCharacterMovement();
@@ -212,6 +226,7 @@ void AUWInvestigatorCharacter::UpdateStamina(float DeltaSeconds)
 	Movement->MaxWalkSpeed = bSprinting ? SprintSpeed : WalkSpeed;
 }
 
+// 检查障碍物、净空和落点，条件满足时开始翻越。
 bool AUWInvestigatorCharacter::TryVault()
 {
 	UCharacterMovementComponent* Movement = GetCharacterMovement();
@@ -307,6 +322,7 @@ bool AUWInvestigatorCharacter::TryVault()
 	return true;
 }
 
+// 根据翻越进度更新身体和镜头的位置。
 FVector AUWInvestigatorCharacter::UpdateVaultPose(float DeltaSeconds)
 {
 	// Turn the body toward the rail for the plant. Return to the player's facing at a bounded
@@ -339,6 +355,7 @@ FVector AUWInvestigatorCharacter::UpdateVaultPose(float DeltaSeconds)
 	return Origin + ToLocal.RotateVector(View);
 }
 
+// 推进翻越动作并在结束时恢复常规移动。
 void AUWInvestigatorCharacter::AdvanceVault(float DeltaSeconds)
 {
 	// Visit every crossed waypoint even on long frames. Sweep again for moving obstacles.

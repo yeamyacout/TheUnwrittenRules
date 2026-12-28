@@ -15,6 +15,7 @@
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FUWInvestigatorMotionMatchingTest, "TheUnwrittenRules.Player.MotionMatching",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
+// 验证运动匹配节点、动画数据库和姿势索引。
 bool FUWInvestigatorMotionMatchingTest::RunTest(const FString& Parameters)
 {
 	using namespace UW::Animation;

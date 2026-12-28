@@ -14,7 +14,9 @@ class THEUNWRITTENRULES_API AUWPlayerController : public APlayerController
 	GENERATED_BODY()
 
 protected:
+	// 为本地玩家安装探索操作的输入映射。
 	virtual void SetupInputComponent() override;
+	// 移除本控制器注册的探索输入映射。
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Input")

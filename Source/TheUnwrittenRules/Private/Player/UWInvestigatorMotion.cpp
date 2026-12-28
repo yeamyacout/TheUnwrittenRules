@@ -14,6 +14,7 @@
 #include "PoseSearch/PoseSearchDerivedData.h"
 #endif
 
+// 根据运动查询条件从选择表中获取姿势搜索数据库。
 bool FUWMotionQuery::Choose(const UChooserTable* Table, TArray<TObjectPtr<UPoseSearchDatabase>>& Out) const
 {
 	check(IsInGameThread());
@@ -35,6 +36,7 @@ bool FUWMotionQuery::Choose(const UChooserTable* Table, TArray<TObjectPtr<UPoseS
 	Context.AddStructParam(Query);
 	using FStatus = FObjectChooserBase::EIteratorStatus;
 	UChooserTable::EvaluateChooser(Context, Table,
+		// 收集选择表返回的姿势搜索数据库。
 		FObjectChooserBase::FObjectChooserIteratorCallback::CreateLambda([&Out](UObject* Candidate)
 		{
 			UPoseSearchDatabase* Database = Cast<UPoseSearchDatabase>(Candidate);
@@ -48,6 +50,7 @@ bool FUWMotionQuery::Choose(const UChooserTable* Table, TArray<TObjectPtr<UPoseS
 	return !Out.IsEmpty();
 }
 
+// 初始化运动匹配节点和数据库选择表。
 void UUWInvestigatorAnimInstance::InitializeMatching()
 {
 	bMatchingActive = false;
@@ -83,6 +86,7 @@ void UUWInvestigatorAnimInstance::InitializeMatching()
 	}
 }
 
+// 根据移动意图和速度判断当前运动阶段。
 FUWMotionQuery UUWInvestigatorAnimInstance::ClassifyMotion(const AUWInvestigatorCharacter& Player, float DeltaSeconds)
 {
 	using EGait = EUWMotionGait;
@@ -181,6 +185,7 @@ FUWMotionQuery UUWInvestigatorAnimInstance::ClassifyMotion(const AUWInvestigator
 	return Next;
 }
 
+// 更新预测轨迹并为运动匹配节点选择数据库。
 void UUWInvestigatorAnimInstance::UpdateMatching(const AUWInvestigatorCharacter& Player, float DeltaSeconds)
 {
 	if (!LoadedChooser || !MatchingNode.Get() || DeltaSeconds <= UE_SMALL_NUMBER)
@@ -263,6 +268,7 @@ void UUWInvestigatorAnimInstance::UpdateMatching(const AUWInvestigatorCharacter&
 	}
 }
 
+// 在动画图求值结束后读取本帧匹配的姿势。
 void UUWInvestigatorAnimInstance::NativePostEvaluateAnimation()
 {
 	Super::NativePostEvaluateAnimation();

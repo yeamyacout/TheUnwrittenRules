@@ -10,6 +10,7 @@
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FUWInvestigatorAnimationTest, "TheUnwrittenRules.Player.Animation",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
+// 检查调查员的全身与第一人称动画蓝图配置。
 bool FUWInvestigatorAnimationTest::RunTest(const FString& Parameters)
 {
 	auto* Class = LoadClass<AUWInvestigatorCharacter>(nullptr,

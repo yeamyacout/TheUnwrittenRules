@@ -4,6 +4,7 @@
 #include "EnhancedInputSubsystems.h"
 #include "InputMappingContext.h"
 
+// 为本地玩家安装探索操作的输入映射。
 void AUWPlayerController::SetupInputComponent()
 {
 	Super::SetupInputComponent();
@@ -22,6 +23,7 @@ void AUWPlayerController::SetupInputComponent()
 	}
 }
 
+// 移除本控制器注册的探索输入映射。
 void AUWPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	if (RegisteredInput.IsValid() && ExplorationContext)

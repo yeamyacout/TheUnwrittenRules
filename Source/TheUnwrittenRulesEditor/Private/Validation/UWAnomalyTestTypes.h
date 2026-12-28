@@ -12,7 +12,9 @@ class UUWTestAnomalyAbility : public UGameplayAbility
 	GENERATED_BODY()
 
 public:
+	// 设置测试能力的实例化方式和执行端。
 	UUWTestAnomalyAbility();
+	// 记录激活时的怪异等级和手动能力授予状态。
 	virtual void ActivateAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
 		const FGameplayAbilityActivationInfo ActivationInfo, const FGameplayEventData* TriggerEventData) override;
 
@@ -32,5 +34,6 @@ class UUWTestAnomalyEffect : public UGameplayEffect
 	GENERATED_BODY()
 
 public:
+	// 创建持续提高怪异等级的测试效果。
 	UUWTestAnomalyEffect();
 };

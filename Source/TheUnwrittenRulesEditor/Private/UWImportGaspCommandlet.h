@@ -11,6 +11,8 @@ class UUWImportGaspCommandlet : public UCommandlet
 	GENERATED_BODY()
 
 public:
+	// 设置动画导入命令的运行环境。
 	UUWImportGaspCommandlet();
+	// 解析导入参数并执行动画资源构建。
 	virtual int32 Main(const FString& Params) override;
 };

@@ -8,6 +8,7 @@
 #include "RootMotionModifier_SkewWarp.h"
 #include "Player/UWInvestigatorCharacter.h"
 
+// 检查移动动画资源和混合空间采样是否齐全。
 bool UUWInvestigatorMotionSet::IsComplete() const
 {
 	if (!Vault || !Vault->GetSkeleton() || Vault->GetPlayLength() <= 0.f)
@@ -15,6 +16,7 @@ bool UUWInvestigatorMotionSet::IsComplete() const
 		return false;
 	}
 
+	// 检查混合空间是否包含所有预期采样。
 	auto HasAllSamples = [this](const UBlendSpace* Space, int32 Rows)
 	{
 		if (!Space || Space->GetSkeleton() != Vault->GetSkeleton() || Space->GetBlendSamples().Num() < Rows * 9)
@@ -35,6 +37,7 @@ bool UUWInvestigatorMotionSet::IsComplete() const
 			&& VaultHead.GetRichCurveConst(2)->GetNumKeys() >= 2 && VaultWarp.GetRichCurveConst(0)->GetNumKeys() >= 2));
 }
 
+// 按翻越进度采样动作曲线。
 bool UUWInvestigatorMotionSet::SampleVault(float Phase, const FVector& Grip, const FVector& Landing,
 	FVector& Body, FVector& View) const
 {
@@ -84,6 +87,7 @@ bool UUWInvestigatorMotionSet::SampleVault(float Phase, const FVector& Grip, con
 	return true;
 }
 
+// 初始化调查员动画状态和运动匹配数据。
 void UUWInvestigatorAnimInstance::NativeInitializeAnimation()
 {
 	Super::NativeInitializeAnimation();
@@ -105,6 +109,7 @@ void UUWInvestigatorAnimInstance::NativeInitializeAnimation()
 	VaultSequence = ActiveMotion ? ActiveMotion->Vault.Get() : nullptr;
 }
 
+// 根据角色运动和姿态更新动画参数。
 void UUWInvestigatorAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 {
 	Super::NativeUpdateAnimation(DeltaSeconds);
@@ -134,6 +139,7 @@ void UUWInvestigatorAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		const float WalkWeight = FMath::Min(GroundGait, 1.f);
 		const float StandingSpeed = FMath::Lerp(ActiveMotion->ReferenceWalkSpeed, ActiveMotion->ReferenceSprintSpeed,
 			FMath::Max(GroundGait - 1.f, 0.f));
+		// 根据实际移动速度和参考速度计算步幅播放倍率。
 		auto StrideRate = [Speed](float Weight, float Reference)
 		{
 			const float Ratio = Speed / FMath::Max(1.f, Weight * Reference);
@@ -156,6 +162,7 @@ void UUWInvestigatorAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	}
 }
 
+// 根据全身动画的蹲伏与翻越权重调整第一人称站姿。
 void UUWInvestigatorViewAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 {
 	Super::NativeUpdateAnimation(DeltaSeconds);

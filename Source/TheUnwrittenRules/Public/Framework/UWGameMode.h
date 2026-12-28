@@ -14,8 +14,10 @@ class THEUNWRITTENRULES_API AUWGameMode : public AGameModeBase
 	GENERATED_BODY()
 
 public:
+	// 在带有指定标记的关卡位置生成食人路灯。
 	virtual void StartPlay() override;
 
+	// 确认调查员死亡并安排下一名调查员重生。
 	// A lethal rule is final. Retain the controller and its local input mapping across the handoff.
 	bool ConsumeInvestigator(AUWInvestigatorCharacter* Investigator);
 
@@ -30,6 +32,7 @@ protected:
 	float RestartDelay = 1.1f;
 
 private:
+	// 清理上一名调查员并让玩家接管新角色。
 	void RestartInvestigator(TWeakObjectPtr<APlayerController> Player,
 		TWeakObjectPtr<AUWInvestigatorCharacter> Previous, int32 AttemptsLeft);
 };

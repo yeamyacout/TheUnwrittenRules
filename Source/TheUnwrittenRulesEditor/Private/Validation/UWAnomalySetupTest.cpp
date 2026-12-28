@@ -4,12 +4,14 @@
 #include "GameplayTags/UWGameplayTags.h"
 #include "Anomalies/Attributes/UWAnomalyAttributeSet.h"
 
+// 设置测试能力的实例化方式和执行端。
 UUWTestAnomalyAbility::UUWTestAnomalyAbility()
 {
 	InstancingPolicy = EGameplayAbilityInstancingPolicy::InstancedPerActor;
 	NetExecutionPolicy = EGameplayAbilityNetExecutionPolicy::ServerOnly;
 }
 
+// 记录激活时的怪异等级和手动能力授予状态。
 void UUWTestAnomalyAbility::ActivateAbility(const FGameplayAbilitySpecHandle Handle,
 	const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilityActivationInfo ActivationInfo,
 	const FGameplayEventData* TriggerEventData)
@@ -19,6 +21,7 @@ void UUWTestAnomalyAbility::ActivateAbility(const FGameplayAbilitySpecHandle Han
 	bSawManualGrant = ASC->FindAbilitySpecFromClass(UUWTestManualAnomalyAbility::StaticClass()) != nullptr;
 }
 
+// 创建持续提高怪异等级的测试效果。
 UUWTestAnomalyEffect::UUWTestAnomalyEffect()
 {
 	DurationPolicy = EGameplayEffectDurationType::Infinite;
@@ -49,6 +52,7 @@ UUWTestAnomalyEffect::UUWTestAnomalyEffect()
 
 namespace UW::AnomalyTests
 {
+	// 创建并编译带有指定配置的临时怪异子蓝图。
 	/** Exercise real Blueprint defaults without editing or saving any production packages. */
 	template<typename PawnType>
 	UClass* MakeChild(UClass* Parent, const FUWAnomalySetup& Setup)
@@ -70,6 +74,7 @@ namespace UW::AnomalyTests
 		return Child->Status == BS_UpToDate ? Child->GeneratedClass.Get() : nullptr;
 	}
 
+	// 获取当前控制器正在运行的行为树。
 	UBehaviorTree* ActiveTree(const APawn& Pawn)
 	{
 		const auto* AI = Cast<AAIController>(Pawn.GetController());
@@ -81,6 +86,7 @@ namespace UW::AnomalyTests
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FUWAnomalySetupTest, "TheUnwrittenRules.Anomalies.BlueprintSetup",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
+// 验证两种怪异基类和路灯子蓝图的配置与运行结果。
 bool FUWAnomalySetupTest::RunTest(const FString& Parameters)
 {
 	using namespace UW::AnomalyTests;
@@ -145,6 +151,7 @@ bool FUWAnomalySetupTest::RunTest(const FString& Parameters)
 	Setup.InitialEffects[2].Effect = UUWTestAnomalyEffect::StaticClass();
 	Setup.InitialEffects[2].Level = 7.f;
 
+	// 验证一类怪异的能力、效果、控制器接管和资源清理。
 	auto CheckFamily = [&]<typename PawnType>(UClass* Parent, const FVector& Position)
 	{
 		const auto& ParentSetup = Parent->GetDefaultObject<PawnType>()->AnomalySetup;

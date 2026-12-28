@@ -9,6 +9,7 @@
 #include "Player/UWInvestigatorCharacter.h"
 #include "TimerManager.h"
 
+// 在带有指定标记的关卡位置生成食人路灯。
 void AUWGameMode::StartPlay()
 {
 	// An unmarked level is unaffected. Resolve the content-defined class once, before pawn BeginPlay.
@@ -28,6 +29,7 @@ void AUWGameMode::StartPlay()
 	Super::StartPlay();
 }
 
+// 确认调查员死亡并安排下一名调查员重生。
 bool AUWGameMode::ConsumeInvestigator(AUWInvestigatorCharacter* Investigator)
 {
 	if (!IsValid(Investigator) || !Investigator->GetActorEnableCollision())
@@ -53,6 +55,7 @@ bool AUWGameMode::ConsumeInvestigator(AUWInvestigatorCharacter* Investigator)
 	return true;
 }
 
+// 清理上一名调查员并让玩家接管新角色。
 void AUWGameMode::RestartInvestigator(TWeakObjectPtr<APlayerController> Player,
 	TWeakObjectPtr<AUWInvestigatorCharacter> Previous, int32 AttemptsLeft)
 {
