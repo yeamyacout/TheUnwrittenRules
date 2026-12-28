@@ -37,7 +37,7 @@ C++ 负责光圈几何检查、灯光与声音输出、能力授予和死亡重�
 以下资源路径从 `Content/TheUnwrittenRules` 开始。
 
 - `Core/Framework/BP_UWGameMode` 在开局时为每个带 `UW.Lamp` 标签的 Target Point 生成一盏灯。移动标记可改变灯位，保持标记竖直，原点落在光圈中心的地面上。使用标记时无需在相同位置额外放置灯蓝图。重生等待时间在 `Restart Delay`。
-- 打开 `Anomalies/StreetLamp/Blueprints/BP_FeedingLamp`，在 **Class Defaults → Anomaly** 下展开 `Initial Abilities`。路灯默认授予 1 级 `GA_FeedingLamp`，由 `BT_FeedingLamp` 决定何时启动，保持 `Activate on Spawn` 关闭。`Initial Effects` 默认留空。增加其他能力或效果见[怪异配置说明](../Architecture/AnomalyBases.md)。
+- 打开 `Anomalies/StreetLamp/Blueprints/BP_FeedingLamp`，在 **Class Defaults → Anomaly → Anomaly Definition** 中打开 `Anomalies/StreetLamp/Data/DA_FeedingLamp`，展开 `Initial Abilities`。路灯默认授予 1 级 `GA_FeedingLamp`，由 `BT_FeedingLamp` 决定何时启动，保持 `Activate on Spawn` 关闭。`Initial Effects` 默认留空。增加其他能力或效果见[怪异配置说明](../Architecture/AnomalyBases.md)。
 - 在路灯的组件列表选中 `LampRule`，这里管理光圈、灯光和声音。`Radius` 默认 300 厘米。修改半径会同时调整灯光锥角和规则范围。`Warning Spill Candelas` 调整附近石墙上的预警反光。
 - `Anomalies/StreetLamp/Abilities/GA_FeedingLamp` 的类默认值中，`Warning Seconds` 控制能力预警，默认 1.8 秒。`Blackout Seconds` 供行为树等待，默认 2.4 秒。每盏灯只允许一轮能力在运行，结束或取消会清除延时任务。
 - 在 PIE 的世界大纲里选择 `BP_FeedingLamp`，再选择 `LampRule` 组件，查看 `Phase`、`Cycle Number`。可绑定 `On Phase Changed` 和 `On Investigator Consumed` 响应表现。调查员的移动、全身动画与体力继续使用原设置。

@@ -8,7 +8,7 @@
 
 class UBehaviorTree;
 
-/** The same authoring fields are exposed on the Class Defaults of both pawn families. */
+/** 怪异数据资产中的初始属性、能力、效果和行为树。 */
 USTRUCT(BlueprintType)
 struct THEUNWRITTENRULES_API FUWAnomalySetup
 {

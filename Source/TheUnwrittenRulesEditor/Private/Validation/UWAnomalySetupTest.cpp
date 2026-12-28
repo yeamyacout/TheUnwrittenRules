@@ -37,6 +37,7 @@ UUWTestAnomalyEffect::UUWTestAnomalyEffect()
 #include "Anomalies/Base/UWAnomalyCharacter.h"
 #include "Anomalies/Base/UWAnomalyPawn.h"
 #include "Anomalies/Components/UWAnomalyComponent.h"
+#include "Anomalies/Data/UWAnomalyDefinition.h"
 #include "Anomalies/Types/UWAnomalySetup.h"
 #include "Anomalies/StreetLamp/UWFeedingLamp.h"
 #include "Anomalies/StreetLamp/Abilities/UWFeedingLampAbility.h"
@@ -70,7 +71,9 @@ namespace UW::AnomalyTests
 		}
 		Child->ClearFlags(RF_Standalone);
 		auto* Defaults = CastChecked<PawnType>(Child->GeneratedClass->GetDefaultObject());
-		Defaults->AnomalySetup = Setup;
+		auto* Definition = NewObject<UUWAnomalyDefinition>(Package);
+		Definition->AnomalySetup = Setup;
+		Defaults->AnomalyDefinition = Definition;
 		FKismetEditorUtilities::CompileBlueprint(Child);
 		Package->SetDirtyFlag(false);
 		return Child->Status == BS_UpToDate ? Child->GeneratedClass.Get() : nullptr;
@@ -103,7 +106,12 @@ bool FUWAnomalySetupTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	const auto& LampSetup = Lamp->GetDefaultObject<AUWAnomalyPawn>()->AnomalySetup;
+	const auto* LampDefaults = Lamp->GetDefaultObject<AUWAnomalyPawn>();
+	if (!TestNotNull(TEXT("Lamp references its data asset"), LampDefaults->AnomalyDefinition.Get()))
+	{
+		return false;
+	}
+	const auto LampSetup = LampDefaults->GetAnomalySetup();
 	if (!TestNotNull(TEXT("Lamp has an assigned behavior tree"), LampSetup.BehaviorTree.Get()))
 	{
 		return false;
@@ -156,7 +164,7 @@ bool FUWAnomalySetupTest::RunTest(const FString& Parameters)
 	// 验证一类怪异的能力、效果、控制器接管和资源清理。
 	auto CheckFamily = [&]<typename PawnType>(UClass* Parent, const FVector& Position)
 	{
-		const auto& ParentSetup = Parent->GetDefaultObject<PawnType>()->AnomalySetup;
+		const auto ParentSetup = Parent->GetDefaultObject<PawnType>()->GetAnomalySetup();
 		TestTrue(TEXT("Base is unconfigured"), ParentSetup.InitialAbilities.IsEmpty()
 			&& ParentSetup.InitialEffects.IsEmpty() && !ParentSetup.BehaviorTree);
 
@@ -243,7 +251,7 @@ bool FUWAnomalySetupTest::RunTest(const FString& Parameters)
 	CheckFamily.operator()<AUWAnomalyPawn>(Fixed, FVector(0, 0, 100));
 	CheckFamily.operator()<AUWAnomalyCharacter>(Mobile, FVector(500, 0, 100));
 
-	// A child can remove all inherited defaults. Nothing may recreate the old lamp-specific grant.
+	// An empty definition can replace the entire inherited setup without reviving the lamp grant.
 	UClass* Disabled = MakeChild<AUWAnomalyPawn>(Lamp, FUWAnomalySetup{});
 	auto* Empty = Disabled ? World->SpawnActor<AUWAnomalyPawn>(Disabled, FVector(1000, 0, 0), FRotator::ZeroRotator) : nullptr;
 	if (TestNotNull(TEXT("Lamp variant without setup"), Empty))

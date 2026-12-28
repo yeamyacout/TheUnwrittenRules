@@ -7,6 +7,7 @@
 | 要找的资源 | 相对路径 |
 | --- | --- |
 | 固定型、移动型怪异父蓝图和共享控制器 | `Anomalies/Shared/BP_AnomalyPawn`、`BP_AnomalyCharacter`、`AIC_Anomaly`。参见[怪异配置说明](AnomalyBases.md) |
+| 食人路灯的初始配置 | `Anomalies/StreetLamp/Data/DA_FeedingLamp` |
 | 食人路灯和它的 GAS 能力 | `Anomalies/StreetLamp/Blueprints/BP_FeedingLamp`、`Anomalies/StreetLamp/Abilities/GA_FeedingLamp` |
 | 食人路灯的行为树、黑板和任务 | `Anomalies/StreetLamp/AI`，从 `BT_FeedingLamp` 开始，任务蓝图在 `AI/Tasks` |
 | 路灯模型、材质与音效 | `Anomalies/StreetLamp` 下的 `Art/Meshes`、`Art/Materials`、`Audio` |
@@ -46,6 +47,7 @@
 | --- | --- |
 | `GameplayTags` | 在 `UWGameplayTags.h` 声明命名空间，在 `UWGameplayTags.cpp` 集中注册原生 GameplayTag |
 | `Anomalies/Base` | 固定型 Pawn 和移动型 Character |
+| `Anomalies/Data`、`Anomalies/Types` | 怪异数据资产类与初始配置结构体 |
 | `Anomalies/Components` | 共享初始化、授予能力和应用效果 |
 | `Anomalies/Attributes` | GAS 怪异属性集 |
 | `Anomalies/AI`、`Anomalies/AI/Tasks` | 共享控制器和行为树任务 |

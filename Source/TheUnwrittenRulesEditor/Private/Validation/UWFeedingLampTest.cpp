@@ -90,7 +90,7 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 	}
 	const auto* ParentBP = Actor->GetClass()->GetSuperClass();
 	TestEqual(TEXT("Lamp directly inherits the shared Blueprint"), ParentBP->GetFName(), FName(TEXT("BP_AnomalyPawn_C")));
-	TestTrue(TEXT("Feeding is a normal manual grant"), Actor->AnomalySetup.InitialAbilities.ContainsByPredicate(
+	TestTrue(TEXT("Feeding is a normal manual grant"), Actor->GetAnomalySetup().InitialAbilities.ContainsByPredicate(
 		// 检查吞噬能力是否由行为树手动触发。
 		[Lamp](const FUWAbilityGrant& Row) { return Row.Ability == Lamp->GetFeedingAbility() && !Row.bActivateOnSpawn; }));
 	const auto* Timing = Lamp->GetFeedingAbility().GetDefaultObject();
@@ -135,7 +135,7 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	UBehaviorTree* Asset = Tree->GetRootTree();
-	TestTrue(TEXT("The controller used the configured tree"), Actor->AnomalySetup.BehaviorTree == Asset);
+	TestTrue(TEXT("The controller used the configured tree"), Actor->GetAnomalySetup().BehaviorTree == Asset);
 	TestEqual(TEXT("Authored behavior tree"), Asset->GetFName(), FName(TEXT("BT_FeedingLamp")));
 	TestTrue(TEXT("Behavior tree has an editable graph"), Asset->BTGraph && !Asset->BTGraph->Nodes.IsEmpty());
 	// 检查蓝图是否包含有节点的事件图。
