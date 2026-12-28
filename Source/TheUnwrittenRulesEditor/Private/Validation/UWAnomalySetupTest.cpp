@@ -1,7 +1,8 @@
 #include "Validation/UWAnomalyTestTypes.h"
 
 #include "AbilitySystemComponent.h"
-#include "Anomalies/UWAnomalyAttributeSet.h"
+#include "GameplayTags/UWGameplayTags.h"
+#include "Anomalies/Attributes/UWAnomalyAttributeSet.h"
 
 UUWTestAnomalyAbility::UUWTestAnomalyAbility()
 {
@@ -29,11 +30,11 @@ UUWTestAnomalyEffect::UUWTestAnomalyEffect()
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "Anomalies/UWAnomalyAIController.h"
-#include "Anomalies/UWAnomalyCharacter.h"
-#include "Anomalies/UWAnomalyPawn.h"
-#include "Anomalies/UWFeedingLamp.h"
-#include "Anomalies/UWFeedingLampAbility.h"
+#include "Anomalies/AI/UWAnomalyAIController.h"
+#include "Anomalies/Base/UWAnomalyCharacter.h"
+#include "Anomalies/Base/UWAnomalyPawn.h"
+#include "Anomalies/StreetLamp/UWFeedingLamp.h"
+#include "Anomalies/StreetLamp/Abilities/UWFeedingLampAbility.h"
 #include "BehaviorTree/BehaviorTree.h"
 #include "BehaviorTree/BehaviorTreeComponent.h"
 #include "Components/BoxComponent.h"
@@ -128,7 +129,7 @@ bool FUWAnomalySetupTest::RunTest(const FString& Parameters)
 
 	FUWAnomalySetup Setup;
 	Setup.AnomalyLevel = 4;
-	Setup.Disposition = FGameplayTag::RequestGameplayTag(TEXT("Anomaly.Disposition.Helpful"));
+	Setup.Disposition = UWGameplayTags::Anomaly::Disposition::Helpful;
 	Setup.BehaviorTree = LampSetup.BehaviorTree;
 	Setup.InitialAbilities.SetNum(4);
 	Setup.InitialAbilities[0].Ability = UUWTestAnomalyAbility::StaticClass();

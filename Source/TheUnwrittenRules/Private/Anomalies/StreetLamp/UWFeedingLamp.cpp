@@ -1,9 +1,9 @@
-#include "Anomalies/UWFeedingLamp.h"
+#include "Anomalies/StreetLamp/UWFeedingLamp.h"
 
 #include "AbilitySystemComponent.h"
 #include "AIController.h"
 #include "BehaviorTree/BlackboardComponent.h"
-#include "Anomalies/UWFeedingLampAbility.h"
+#include "Anomalies/StreetLamp/Abilities/UWFeedingLampAbility.h"
 #include "Components/AudioComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/PointLightComponent.h"

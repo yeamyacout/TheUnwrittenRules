@@ -1,23 +1,15 @@
-#include "Anomalies/UWAnomalyComponent.h"
+#include "Anomalies/Components/UWAnomalyComponent.h"
 
 #include "AbilitySystemComponent.h"
 #include "AbilitySystemInterface.h"
 #include "Abilities/GameplayAbility.h"
-#include "Anomalies/UWAnomalyAIController.h"
-#include "Anomalies/UWAnomalyAttributeSet.h"
+#include "Anomalies/AI/UWAnomalyAIController.h"
+#include "Anomalies/Attributes/UWAnomalyAttributeSet.h"
 #include "BehaviorTree/BehaviorTree.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "GameplayEffect.h"
-#include "NativeGameplayTags.h"
 #include "TimerManager.h"
-
-namespace UW::Anomalies
-{
-	UE_DEFINE_GAMEPLAY_TAG_STATIC(Helpful, "Anomaly.Disposition.Helpful");
-	UE_DEFINE_GAMEPLAY_TAG_STATIC(Neutral, "Anomaly.Disposition.Neutral");
-	UE_DEFINE_GAMEPLAY_TAG_STATIC(Hostile, "Anomaly.Disposition.Hostile");
-}
 
 UUWAnomalyComponent::UUWAnomalyComponent()
 {

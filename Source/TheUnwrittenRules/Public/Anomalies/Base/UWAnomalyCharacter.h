@@ -2,20 +2,20 @@
 
 #include "CoreMinimal.h"
 #include "AbilitySystemInterface.h"
-#include "Anomalies/UWAnomalyComponent.h"
-#include "GameFramework/Pawn.h"
-#include "UWAnomalyPawn.generated.h"
+#include "Anomalies/Components/UWAnomalyComponent.h"
+#include "GameFramework/Character.h"
+#include "UWAnomalyCharacter.generated.h"
 
 class UUWAnomalyAttributeSet;
 
-/** Fixed anomaly with a scene root for the Blueprint's own geometry and sensors. */
+/** Mobile anomaly with the standard capsule, skeletal mesh and CharacterMovement. */
 UCLASS(Abstract, Blueprintable)
-class THEUNWRITTENRULES_API AUWAnomalyPawn : public APawn, public IAbilitySystemInterface
+class THEUNWRITTENRULES_API AUWAnomalyCharacter : public ACharacter, public IAbilitySystemInterface
 {
 	GENERATED_BODY()
 
 public:
-	AUWAnomalyPawn();
+	AUWAnomalyCharacter();
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Anomaly", meta=(ShowOnlyInnerProperties))

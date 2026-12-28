@@ -1,6 +1,6 @@
 #include "Modules/ModuleManager.h"
 
-#include "Anomalies/UWAnomalyComponent.h"
+#include "Anomalies/Components/UWAnomalyComponent.h"
 #include "DetailWidgetRow.h"
 #include "IDetailChildrenBuilder.h"
 #include "IPropertyTypeCustomization.h"

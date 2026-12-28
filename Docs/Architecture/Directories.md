@@ -8,7 +8,8 @@
 | --- | --- |
 | 固定型、移动型怪异父蓝图和共享控制器 | `Anomalies/Shared/BP_AnomalyPawn`、`BP_AnomalyCharacter`、`AIC_Anomaly`。参见[怪异配置说明](AnomalyBases.md) |
 | 食人路灯和它的 GAS 能力 | `Anomalies/StreetLamp/Blueprints/BP_FeedingLamp`、`Anomalies/StreetLamp/Abilities/GA_FeedingLamp` |
-| 食人路灯的行为树、黑板和任务 | `Anomalies/StreetLamp/AI`，从 `BT_FeedingLamp` 开始 |
+| 食人路灯的行为树、黑板和任务 | `Anomalies/StreetLamp/AI`，从 `BT_FeedingLamp` 开始，任务蓝图在 `AI/Tasks` |
+| 路灯模型、材质与音效 | `Anomalies/StreetLamp` 下的 `Art/Meshes`、`Art/Materials`、`Audio` |
 | 游戏模式和玩家控制器 | `Core/Framework/BP_UWGameMode`、`Core/Framework/BP_UWPlayerController` |
 | 输入动作和按键映射 | `Core/Input/Actions`、`Core/Input/Contexts/IMC_Exploration` |
 | 街区地图 | `Maps/FirstDistrict/L_LampStreet` |
@@ -36,6 +37,21 @@
 | 测试夹具和功能测试资产 | Tests |
 | 幸存者、建筑场景、共享材质和纹理 | Characters、Environment、Shared |
 | 声音、特效和过场 | Audio、FX、Cinematics |
+
+## 怪异源码和 GameplayTag
+
+在 `Source/TheUnwrittenRules` 下，`Public` 放声明，`Private` 放实现。两边按相同职责归类。
+
+| 相对目录 | 内容 |
+| --- | --- |
+| `GameplayTags` | 在 `UWGameplayTags.h` 声明命名空间，在 `UWGameplayTags.cpp` 集中注册原生 GameplayTag |
+| `Anomalies/Base` | 固定型 Pawn 和移动型 Character |
+| `Anomalies/Components` | 共享初始化、授予能力和应用效果 |
+| `Anomalies/Attributes` | GAS 怪异属性集 |
+| `Anomalies/AI`、`Anomalies/AI/Tasks` | 共享控制器和行为树任务 |
+| `Anomalies/StreetLamp`、`Anomalies/StreetLamp/Abilities` | 灯具感知与表现组件、吞噬能力 |
+
+在 C++ 中包含 `GameplayTags/UWGameplayTags.h`，例如通过 `UWGameplayTags::State::Anomaly::FeedingLamp::Active` 访问 `State.Anomaly.FeedingLamp.Active`。编辑器仍可直接选择这些原生标签。关卡标记 `UW.Lamp` 是 Target Point 的 Actor Tag，单独在游戏模式中配置。
 
 ## 工程外层
 

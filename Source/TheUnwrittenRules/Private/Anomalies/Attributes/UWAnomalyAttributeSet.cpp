@@ -1,4 +1,4 @@
-#include "Anomalies/UWAnomalyAttributeSet.h"
+#include "Anomalies/Attributes/UWAnomalyAttributeSet.h"
 
 void UUWAnomalyAttributeSet::PreAttributeChange(const FGameplayAttribute& Attribute, float& NewValue)
 {

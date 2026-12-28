@@ -1,15 +1,13 @@
-#include "Anomalies/UWAnomalyPawn.h"
+#include "Anomalies/Base/UWAnomalyCharacter.h"
 
 #include "AbilitySystemComponent.h"
-#include "Anomalies/UWAnomalyAIController.h"
-#include "Anomalies/UWAnomalyAttributeSet.h"
-#include "Components/SceneComponent.h"
+#include "Anomalies/AI/UWAnomalyAIController.h"
+#include "Anomalies/Attributes/UWAnomalyAttributeSet.h"
+#include "GameFramework/CharacterMovementComponent.h"
 
-AUWAnomalyPawn::AUWAnomalyPawn()
+AUWAnomalyCharacter::AUWAnomalyCharacter()
 {
-	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Root")));
-	PrimaryActorTick.bStartWithTickEnabled = false;
-	SetCanAffectNavigationGeneration(false);
+	GetCharacterMovement()->bOrientRotationToMovement = true;
 	bUseControllerRotationYaw = false;
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 	AIControllerClass = AUWAnomalyAIController::StaticClass();
@@ -19,12 +17,12 @@ AUWAnomalyPawn::AUWAnomalyPawn()
 	AnomalyComponent = CreateDefaultSubobject<UUWAnomalyComponent>(TEXT("AnomalyComponent"));
 }
 
-UAbilitySystemComponent* AUWAnomalyPawn::GetAbilitySystemComponent() const
+UAbilitySystemComponent* AUWAnomalyCharacter::GetAbilitySystemComponent() const
 {
 	return Abilities;
 }
 
-void AUWAnomalyPawn::BeginPlay()
+void AUWAnomalyCharacter::BeginPlay()
 {
 	Super::BeginPlay();
 	if (IsValid(this) && !IsActorBeingDestroyed())
@@ -33,12 +31,12 @@ void AUWAnomalyPawn::BeginPlay()
 	}
 }
 
-void AUWAnomalyPawn::ConfigureAnomaly_Implementation()
+void AUWAnomalyCharacter::ConfigureAnomaly_Implementation()
 {
 	AnomalyComponent->InitializeAnomaly(AnomalySetup);
 }
 
-void AUWAnomalyPawn::EndPlay(const EEndPlayReason::Type Reason)
+void AUWAnomalyCharacter::EndPlay(const EEndPlayReason::Type Reason)
 {
 	AnomalyComponent->ShutdownAnomaly();
 	Super::EndPlay(Reason);

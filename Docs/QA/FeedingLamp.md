@@ -26,9 +26,9 @@
 | `Blueprints/BP_FeedingLamp` | 构造脚本为 `LampRule` 连接灯具和感知范围。感知或阶段发生变化时，`On Reading Changed` 依次写入目标、熄灯时长和阶段 |
 | `AI/BB_FeedingLamp` | `Investigator` 用于唤醒行为树，`BlackoutSeconds` 指定等待时长，`Phase` 记录常亮、预警或熄灯 |
 | `AI/BT_FeedingLamp` | 从左到右优先处理熄灯恢复、预警等待、启动吞噬和常亮待机。黑板变化时装饰器中断相应分支 |
-| `AI/BTT_StartFeeding` | 再检查一次灯下是否有人，避免使用上一帧的目标。从本灯已授予的能力中查找吞噬能力，通过 `Try Activate Ability by Class` 启动它，列表中的位置可以改变 |
+| `AI/Tasks/BTT_StartFeeding` | 再检查一次灯下是否有人，避免使用上一帧的目标。从本灯已授予的能力中查找吞噬能力，通过 `Try Activate Ability by Class` 启动它，列表中的位置可以改变 |
 | `Abilities/GA_FeedingLamp` | 提交能力，启动预警并等待。到期时重新采集圈内人员，校验轮次，断电并逐个结算。失效时取消能力 |
-| `AI/BTT_Relight` | 行为树等待熄灯时长后，向本灯发送 `Event.Anomaly.FeedingLamp.Relight`。能力接收一次事件并结束。正常结束和取消都经过 `OnEndAbility` 恢复灯光 |
+| `AI/Tasks/BTT_Relight` | 行为树等待熄灯时长后，向本灯发送 `Event.Anomaly.FeedingLamp.Relight`。能力接收一次事件并结束。正常结束和取消都经过 `OnEndAbility` 恢复灯光 |
 
 C++ 负责光圈几何检查、灯光与声音输出、能力授予和死亡重生接口。常亮待机和预警等待使用原生任务 `Wait for Blackboard Change`，由黑板装饰器唤醒。`LampRule` 组件的 Tick 只更新感知与预警灯光，启动攻击的节点在行为树任务蓝图中。
 

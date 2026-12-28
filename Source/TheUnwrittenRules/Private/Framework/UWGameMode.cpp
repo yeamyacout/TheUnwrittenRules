@@ -1,6 +1,6 @@
 #include "Framework/UWGameMode.h"
 
-#include "Anomalies/UWAnomalyPawn.h"
+#include "Anomalies/Base/UWAnomalyPawn.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/TargetPoint.h"
 #include "Engine/World.h"

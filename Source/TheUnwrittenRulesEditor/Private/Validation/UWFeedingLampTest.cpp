@@ -1,16 +1,17 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AbilitySystemComponent.h"
+#include "GameplayTags/UWGameplayTags.h"
 #include "AIController.h"
 #include "BehaviorTree/BlackboardComponent.h"
 #include "BehaviorTree/BehaviorTreeComponent.h"
 #include "BehaviorTree/BehaviorTree.h"
 #include "BehaviorTree/BlackboardData.h"
 #include "BehaviorTree/Tasks/BTTask_Wait.h"
-#include "Anomalies/UWBTTask_WaitForSignal.h"
-#include "Anomalies/UWAnomalyPawn.h"
-#include "Anomalies/UWFeedingLamp.h"
-#include "Anomalies/UWFeedingLampAbility.h"
+#include "Anomalies/AI/Tasks/UWBTTask_WaitForSignal.h"
+#include "Anomalies/Base/UWAnomalyPawn.h"
+#include "Anomalies/StreetLamp/UWFeedingLamp.h"
+#include "Anomalies/StreetLamp/Abilities/UWFeedingLampAbility.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "EdGraph/EdGraph.h"
@@ -90,7 +91,7 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Feeding is a normal manual grant"), Actor->AnomalySetup.InitialAbilities.ContainsByPredicate(
 		[Lamp](const FUWAnomalyAbility& Row) { return Row.Ability == Lamp->GetFeedingAbility() && !Row.bActivateOnSpawn; }));
 	const auto* Timing = Lamp->GetFeedingAbility().GetDefaultObject();
-	const FGameplayTag Busy = FGameplayTag::RequestGameplayTag(TEXT("State.Anomaly.FeedingLamp.Active"));
+	const FGameplayTag Busy = UWGameplayTags::State::Anomaly::FeedingLamp::Active;
 	const float R = Lamp->Radius;
 	TestTrue(TEXT("Boundary included"), Lamp->IsInLightPool(Centre + FVector(-R, 0, 92)));
 	TestFalse(TEXT("Box corner excluded"), Lamp->IsInLightPool(Centre + FVector(.8f*R, .8f*R, 92)));
