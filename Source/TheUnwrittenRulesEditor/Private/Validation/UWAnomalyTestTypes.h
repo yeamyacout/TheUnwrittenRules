@@ -20,6 +20,7 @@ public:
 
 	float LevelAtActivation = 0.f;
 	bool bSawManualGrant = false;
+	bool bCanAttackBeforeAI = false;
 };
 
 UCLASS(NotBlueprintable, HideDropdown, Transient)

@@ -4,7 +4,6 @@
 #include "Chooser.h"
 #include "ChooserPropertyAccess.h"
 #include "GameFramework/CharacterMovementComponent.h"
-#include "Misc/PackageName.h"
 #include "Player/UWInvestigatorAnimInstance.h"
 #include "Player/UWInvestigatorCharacter.h"
 #include "PoseSearch/AnimNode_MotionMatching.h"
@@ -54,6 +53,7 @@ bool FUWMotionQuery::Choose(const UChooserTable* Table, TArray<TObjectPtr<UPoseS
 void UUWInvestigatorAnimInstance::InitializeMatching()
 {
 	bMatchingActive = false;
+	bReportedSearchFailure = false;
 	MatchingNode = nullptr;
 	LoadedChooser = nullptr;
 	SearchDatabase = nullptr;
@@ -67,12 +67,6 @@ void UUWInvestigatorAnimInstance::InitializeMatching()
 #if WITH_EDITOR
 	MatchedPose = {};
 #endif
-	if (!bEnableMotionMatching || MotionChooser.IsNull() ||
-		!FPackageName::DoesPackageExist(MotionChooser.ToSoftObjectPath().GetLongPackageName()))
-	{
-		return;
-	}
-
 	// Resolve the node on this instance. Never mutate the AnimBP CDO or a shared database.
 	if (const auto* Class = IAnimClassInterface::GetFromClass(GetClass()))
 	{
@@ -81,10 +75,19 @@ void UUWInvestigatorAnimInstance::InitializeMatching()
 			if (Property && Property->Struct == FAnimNode_MotionMatching::StaticStruct())
 			{
 				MatchingNode = Property;
-				LoadedChooser = MotionChooser.LoadSynchronous();
 				break;
 			}
 		}
+	}
+	if (!MatchingNode.Get())
+	{
+		UE_LOG(LogTemp, Error, TEXT("%s: missing Motion Matching node."), *GetPathName());
+		return;
+	}
+	LoadedChooser = MotionChooser.LoadSynchronous();
+	if (!LoadedChooser)
+	{
+		UE_LOG(LogTemp, Error, TEXT("%s: cannot load Motion Chooser '%s'. Check LocalGASP."), *GetPathName(), *MotionChooser.ToString());
 	}
 }
 
@@ -238,24 +241,34 @@ void UUWInvestigatorAnimInstance::UpdateMatching(const AUWInvestigatorCharacter&
 	FootPlacementAlpha = FMath::FInterpConstantTo(FootPlacementAlpha, bGrounded ? 1.f : 0.f, DeltaSeconds, 10.f);
 
 	auto* Node = MatchingNode.Get()->ContainerPtrToValuePtr<FAnimNode_MotionMatching>(this);
-	bMatchingActive = !Candidates.IsEmpty() && !Trajectory.Samples.IsEmpty();
+	bool bSearchFailed = Candidates.IsEmpty();
+	bMatchingActive = !bSearchFailed && !Trajectory.Samples.IsEmpty();
 	for (const UPoseSearchDatabase* DB : Candidates)
 	{
 		if (!DB || !DB->Schema)
 		{
+			bSearchFailed = true;
 			bMatchingActive = false;
 			break;
 		}
 #if WITH_EDITOR
 		// The first editor launch can be building derived data. Do not block gameplay on DDC.
 		using namespace UE::PoseSearch;
-		if (FAsyncPoseSearchDatabasesManagement::RequestAsyncBuildIndex(DB,
-			ERequestAsyncBuildFlag::ContinueRequest) != EAsyncBuildIndexResult::Success)
+		const auto Result = FAsyncPoseSearchDatabasesManagement::RequestAsyncBuildIndex(DB,
+			ERequestAsyncBuildFlag::ContinueRequest);
+		if (Result != EAsyncBuildIndexResult::Success)
 		{
 			bMatchingActive = false;
+			bSearchFailed |= Result == EAsyncBuildIndexResult::Failed;
 		}
 #endif
 	}
+	if (bSearchFailed && !bReportedSearchFailure)
+	{
+		UE_LOG(LogTemp, Error, TEXT("%s: no usable Pose Search database from %s (phase=%d, gait=%d, crouch=%d)."),
+			*GetPathName(), *LoadedChooser->GetPathName(), int32(MotionQuery.Phase), int32(MotionQuery.Gait), int32(MotionQuery.bCrouched));
+	}
+	bReportedSearchFailure = bSearchFailed;
 	const auto Interrupt = bReset ? EPoseSearchInterruptMode::ForceInterruptAndInvalidateContinuingPose
 		: EPoseSearchInterruptMode::InterruptOnDatabaseChange;
 	SearchDatabase = bMatchingActive ? Candidates[0].Get() : nullptr;

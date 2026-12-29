@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
+#include "GameplayTagContainer.h"
 #include "UWPlayerController.generated.h"
 
 class AUWInvestigatorCharacter;
@@ -11,15 +12,24 @@ class UInputAction;
 class UInputMappingContext;
 struct FInputActionValue;
 
+/** 控制器负责把按键翻译成输入标签，具体能力由调查员数据资产决定。 */
+USTRUCT(BlueprintType)
+struct THEUNWRITTENRULES_API FUWAbilityInputBinding
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Input")
+	TSoftObjectPtr<UInputAction> Action;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Input", meta=(Categories="Input"))
+	FGameplayTag InputTag;
+};
+
 /** Owns local input mappings across changes of investigator. */
 UCLASS(Abstract, Blueprintable)
 class THEUNWRITTENRULES_API AUWPlayerController : public APlayerController
 {
 	GENERATED_BODY()
-
-public:
-	// 从输入配置读取五个动作的默认引用，允许控制器蓝图覆盖。
-	AUWPlayerController();
 
 protected:
 	// 注册探索映射并绑定控制器的增强输入事件。
@@ -39,14 +49,8 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Input")
 	TSoftObjectPtr<UInputAction> LookAction;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Input")
-	TSoftObjectPtr<UInputAction> SprintAction;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Input")
-	TSoftObjectPtr<UInputAction> CrouchAction;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Input")
-	TSoftObjectPtr<UInputAction> VaultAction;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Input", meta=(TitleProperty="InputTag"))
+	TArray<FUWAbilityInputBinding> AbilityInputs;
 
 private:
 	// 只向当前接管的存活调查员发送操作，禁用输入时仍允许松键。
@@ -55,12 +59,8 @@ private:
 	void HandleMove(const FInputActionValue& Value);
 	// 将视角轴传给调查员。
 	void HandleLook(const FInputActionValue& Value);
-	// 传递冲刺键的按下或松开状态。
-	void HandleSprint(bool bHeld);
-	// 传递蹲伏键的按下或松开状态。
-	void HandleCrouch(bool bHeld);
-	// 请求调查员尝试一次翻越。
-	void HandleVault();
+	// 将当前输入标签和按键状态发送给正在控制的调查员。
+	void HandleAbilityInput(FGameplayTag InputTag, bool bPressed);
 
 	TWeakObjectPtr<UEnhancedInputComponent> BoundInput;
 	TWeakObjectPtr<UEnhancedInputLocalPlayerSubsystem> RegisteredInput;

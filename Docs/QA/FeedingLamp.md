@@ -13,21 +13,21 @@
 | 灭灯后走进圈内，再于复亮前离开 | 黑暗期间不会触发。复亮时还在灯下会开始一轮新的完整预警 |
 | 从右侧小巷绕行 | 路灯保持正常亮度 |
 
-碰撞体刚触到边缘时不算进入。判定使用调查员胶囊中心在地面上的投影，正好处在边界计入圈内。灯光亮度、镜头、骨骼和渲染质量不会改变判定。当前只结算由玩家控制的调查员。
+碰撞体刚触到边缘时不算进入。判定使用调查员胶囊中心在地面上的投影，正好处在边界计入圈内。灯光亮度、镜头、骨骼和渲染质量不会改变判定。同一光圈可检测调查员和带有怪异组件的 Pawn。移动怪异的胶囊需要与感应盒生成重叠事件。灯下同时存在上位怪异时，调查员和低等级怪异都获救。
 
 ## 在编辑器里跟踪一次吞噬
 
-先打开 `Content/TheUnwrittenRules/Anomalies/StreetLamp` 下的 `AI/BT_FeedingLamp` 和 `Abilities/GA_FeedingLamp`。启动 PIE 后，在行为树的调试筛选器里选中对应路灯的 AI 实例，观察执行高亮和右侧黑板。想逐步检查命中判定，可在能力蓝图的事件图表中给 `Snapshot Light Pool` 和 `Consume Investigator` 加断点。退回圈外时只应命中前一个断点。
+先打开 `Content/TheUnwrittenRules/Anomalies/StreetLamp` 下的 `AI/BT_FeedingLamp` 和 `Abilities/GA_FeedingLamp`。启动 PIE 后，在行为树的调试筛选器里选中对应路灯的 AI 实例，观察执行高亮和右侧黑板。想逐步检查命中判定，可在能力蓝图的事件图表中给 `Snapshot Targets` 和 `Resolve Light Pool` 加断点。退回圈外时传入裁决节点的快照为空。
 
 | 资源 | 执行逻辑 |
 | --- | --- |
 | `../Shared/BP_AnomalyPawn` | 固定型怪异父蓝图。通过 `Configure Anomaly` 把子蓝图的配置交给共享组件，授予能力并应用初始效果 |
 | `../Shared/AIC_Anomaly` | `Start Anomaly Behavior` 接收配置的树并调用 `Run Behavior Tree`。每盏灯拥有独立的黑板和能力组件 |
-| `Blueprints/BP_FeedingLamp` | 构造脚本为 `LampRule` 连接灯具和感知范围。感知或阶段发生变化时，`On Reading Changed` 依次写入目标和阶段 |
-| `AI/BB_FeedingLamp` | `Investigator` 用于唤醒行为树，`Phase` 记录常亮、预警或熄灯 |
+| `Blueprints/BP_FeedingLamp` | 构造脚本为 `LampRule` 连接灯具和感知范围。感知或阶段发生变化时，`On Target Changed` 依次写入目标和阶段 |
+| `AI/BB_FeedingLamp` | `Target` 接受 Actor，用于唤醒行为树，`Phase` 记录常亮、预警或熄灯 |
 | `AI/BT_FeedingLamp` | 从左到右依次为能力执行中等待（`Phase != Lit`）、有目标时启动吞噬、常亮待机。预警和熄灯共用同一个等待分支 |
-| `AI/Tasks/BTT_StartFeeding` | 用 `Snapshot Light Pool` 和 `Is Not Empty` 再检查一次灯下是否有人，避免使用上一帧的目标。从本灯已授予的能力中查找吞噬能力，通过 `Try Activate Ability by Class` 启动它，列表中的位置可以改变 |
-| `Abilities/GA_FeedingLamp` | 提交能力后等待 `WarningSeconds`，重新采样并校验轮次，断电并逐个结算。名单为空也会等待 `BlackoutSeconds`，然后结束能力。正常结束与取消均通过 `OnEndAbility` 恢复灯光 |
+| `AI/Tasks/BTT_StartFeeding` | 用 `Snapshot Targets` 和 `Is Not Empty` 再检查一次灯下是否有有效目标，避免使用上一帧的目标。从本灯已授予的能力中查找吞噬能力，通过 `Try Activate Ability by Class` 启动它，列表中的位置可以改变 |
+| `Abilities/GA_FeedingLamp` | 提交能力后等待 `WarningSeconds`，重新采样并校验轮次，断电并按当前等级执行一次批量结算。被反杀时停止感知并永久熄灭。名单为空也会等待 `BlackoutSeconds`，然后结束能力。存活时正常结束与取消均通过 `OnEndAbility` 恢复灯光 |
 
 C++ 负责光圈几何检查、灯光与声音输出、能力授予和死亡重生接口。常亮待机和能力执行中等待使用原生任务 `Wait for Blackboard Change`，由黑板装饰器唤醒。`LampRule` 组件的 Tick 只更新感知与预警灯光，启动攻击的节点在行为树任务蓝图中。
 
@@ -44,5 +44,7 @@ C++ 负责光圈几何检查、灯光与声音输出、能力授予和死亡重�
 灯具源件在 `ArtSource/Sculta`，单位为厘米。Sculta 源文件导出时包含全部部件，FBX 转换后立柱朝 UE 的 +Y 方向。玻璃发光使用自定义图元数据第 0 至 3 项。两个单声道电气音效保存在 `ArtSource/Audio`。
 
 ## 自动化回归
+
+`TheUnwrittenRules.Anomalies.Conflict` 使用临时定义验证同级抵消、上位保护、反杀开关、不可消灭、实时等级变化和移动怪异触发路灯的完整链路。
 
 在编辑器自动化测试中运行 `TheUnwrittenRules.Anomalies.FeedingLamp`。测试在临时世界检查图表、开局保留两盏预先放置的路灯、光圈边界、反复进出、取消、复亮、即死与重生，不保存关卡。它还会停掉行为树，确认黑板仍能感知玩家且不会启动吞噬，再让两盏灯错时触发，确认暂停第一盏灯的行为树后，能力依然会独立复亮，且不影响另一盏灯。

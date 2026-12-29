@@ -4,7 +4,6 @@
 #include "Components/ActorComponent.h"
 #include "UWFeedingLamp.generated.h"
 
-class AUWInvestigatorCharacter;
 class UAudioComponent;
 class UBlackboardComponent;
 class UBoxComponent;
@@ -22,11 +21,8 @@ enum class EUWLampPhase : uint8
 	Blackout
 };
 
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FUWLampPhaseChanged, EUWLampPhase, Phase);
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FUWLampConsumed, AUWInvestigatorCharacter*, Investigator);
-
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FUWLampReading, UBlackboardComponent*, Board,
-	AUWInvestigatorCharacter*, Investigator, EUWLampPhase, CurrentPhase);
+	AActor*, Target, EUWLampPhase, CurrentPhase);
 
 /** Lamp-only perception and presentation. BP_FeedingLamp owns the geometry and all GAS configuration. */
 UCLASS(ClassGroup=(Anomaly), meta=(BlueprintSpawnableComponent, DisplayName="Feeding Lamp"))
@@ -48,7 +44,7 @@ public:
 		USpotLightComponent* LightPool, UPointLightComponent* Glow, UAudioComponent* Audio);
 
 	UPROPERTY(BlueprintAssignable, Category="Lamp|Perception")
-	FUWLampReading OnReadingChanged;
+	FUWLampReading OnTargetChanged;
 
 	// 从已授予的能力中查找吞噬能力类。
 	/** Resolve the lamp action from the owner's GAS grants, independent of list position. */
@@ -60,22 +56,21 @@ public:
 	UFUNCTION(BlueprintPure, Category="Lamp|Rule")
 	static UUWFeedingLamp* FindLamp(const AActor* Actor);
 
-	// 重新采样并返回当前光圈内的调查员列表。
+	// 重新采样并返回当前光圈内的目标列表。
 	/** Take a new sample at the deadline. Never use the blackboard's last target as a victim. */
 	UFUNCTION(BlueprintCallable, BlueprintPure=false, Category="Lamp|Rule")
-	TArray<AUWInvestigatorCharacter*> SnapshotLightPool() const;
+	TArray<AActor*> SnapshotTargets() const;
 
 	// 开始新一轮预警并返回轮次编号。
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Lamp|Presentation")
 	int32 StartWarning(float Seconds);
 
-	// 核对当前预警轮次后熄灯并通知阶段变化。
+	// 核对当前预警轮次后熄灯并刷新黑板。
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Lamp|Presentation")
 	bool CutPower(int32 ExpectedCycle);
 
-	// 仅在本轮熄灯仍有效时结算调查员死亡。
-	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Lamp|Rule")
-	void ConsumeInvestigator(AUWInvestigatorCharacter* Investigator, int32 ExpectedCycle);
+	// 标记当前熄灯轮次已结算，拒绝重复调用或过期回调。
+	bool ClaimBlackout(int32 ExpectedCycle);
 
 	// 恢复常亮状态并重新检测灯下目标。
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Lamp|Presentation")
@@ -85,12 +80,6 @@ public:
 	// Camera motion, mesh offsets and capsule radius never affect the rule.
 	UFUNCTION(BlueprintPure, Category="Lamp|Rule")
 	bool IsInLightPool(FVector Location) const;
-
-	UPROPERTY(BlueprintAssignable, Category="Lamp|Events")
-	FUWLampPhaseChanged OnPhaseChanged;
-
-	UPROPERTY(BlueprintAssignable, Category="Lamp|Events")
-	FUWLampConsumed OnInvestigatorConsumed;
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Lamp|Rule")
 	EUWLampPhase Phase = EUWLampPhase::Lit;
@@ -120,7 +109,7 @@ public:
 	TObjectPtr<USoundBase> CutoutSound;
 
 protected:
-	// 初始化灯光并绑定调查员进入和控制器切换事件。
+	// 初始化灯光并绑定目标进入和控制器切换事件。
 	virtual void BeginPlay() override;
 	// 解除路灯事件监听并停止检测和音效。
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
@@ -142,9 +131,13 @@ protected:
 	float WarningSpillCandelas = 540.f;
 
 private:
-	// 调查员靠近时唤醒路灯的光圈检测。
+	// 目标靠近时唤醒路灯的光圈检测。
 	UFUNCTION()
 	void WakeForPawn(AActor* Overlapped, AActor* Other);
+
+	// 死亡后永久关闭灯具、音效和感知。
+	UFUNCTION()
+	void Extinguish(AActor* Killer);
 
 	// 切换控制器时取消吞噬并重置黑板缓存。
 	UFUNCTION()
@@ -155,18 +148,19 @@ private:
 	// 调整主光、光晕和灯具材质的发光强度与颜色。
 	void SetOutput(const FLinearColor& Tint, float Strength);
 	// 目标、阶段或黑板变化时通知蓝图更新黑板。
-	void PublishReading(AUWInvestigatorCharacter* Investigator);
+	void PublishReading(AActor* Target);
 	// 更新光圈内的目标，并决定是否继续逐帧检测。
 	void RefreshReading();
 	// 播放路灯音效并按指定时长调整音高。
 	void PlayCue(USoundBase* Sound, float Duration = 0.f);
-	// 收集光圈内的有效调查员，并返回感应区内是否还有候选人。
-	bool CollectOccupants(TArray<AUWInvestigatorCharacter*>& Out) const;
+	// 收集光圈内的有效目标，并返回感应区内是否还有候选目标。
+	bool CollectOccupants(TArray<AActor*>& Out) const;
 
 	TWeakObjectPtr<UBlackboardComponent> LastBoard;
-	TWeakObjectPtr<AUWInvestigatorCharacter> LastInvestigator;
+	TWeakObjectPtr<AActor> LastTarget;
 	EUWLampPhase LastPhase = EUWLampPhase::Lit;
 	double WarningStart = 0.0;
 	float WarningDuration = 0.f;
-	bool bEndingPlay = false;
+	bool bDisabled = false;
+	int32 ResolvedCycle = INDEX_NONE;
 };

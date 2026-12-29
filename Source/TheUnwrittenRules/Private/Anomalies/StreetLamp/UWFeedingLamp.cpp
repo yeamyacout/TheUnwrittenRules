@@ -10,7 +10,8 @@
 #include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
-#include "Framework/UWGameMode.h"
+#include "Anomalies/Components/UWAnomalyComponent.h"
+#include "Anomalies/Conflict/UWAnomalyConflictResolver.h"
 #include "GameFramework/Pawn.h"
 #include "Player/UWInvestigatorCharacter.h"
 #include "Sound/SoundBase.h"
@@ -19,6 +20,21 @@ namespace UW::Lamp
 {
 	constexpr float Height = 345.f;
 	constexpr float PavingTolerance = 15.f;
+
+	// 角色可能先进入感应区，再完成接管或 GAS 初始化。
+	bool IsCandidate(const AActor* Lamp, const AActor* Actor)
+	{
+		if (!IsValid(Actor) || Actor == Lamp || Actor->IsActorBeingDestroyed())
+		{
+			return false;
+		}
+		if (const auto* Player = Cast<AUWInvestigatorCharacter>(Actor))
+		{
+			return !Player->IsConsumed();
+		}
+		const auto* Anomaly = Actor->FindComponentByClass<UUWAnomalyComponent>();
+		return Anomaly && !Anomaly->IsAnomalyDead();
+	}
 }
 
 // 设置路灯按需在物理更新后检测光圈。
@@ -80,23 +96,25 @@ void UUWFeedingLamp::ConfigureFixture(UStaticMeshComponent* LampMesh, UBoxCompon
 	SetOutput(LitTint, 1.f);
 }
 
-// 初始化灯光并绑定调查员进入和控制器切换事件。
+// 初始化灯光并绑定目标进入和控制器切换事件。
 void UUWFeedingLamp::BeginPlay()
 {
 	Super::BeginPlay();
-	bEndingPlay = false;
+	bDisabled = false;
 	LastBoard.Reset();
-	LastInvestigator.Reset();
+	LastTarget.Reset();
 	Phase = EUWLampPhase::Lit;
 	CycleNumber = 0;
 	auto* Pawn = Cast<APawn>(GetOwner());
-	if (!ensureMsgf(Pawn && HasFixture(), TEXT("Wire the lamp fixture in %s's construction script"), *GetNameSafe(GetOwner())))
+	auto* Anomaly = Pawn ? Pawn->FindComponentByClass<UUWAnomalyComponent>() : nullptr;
+	if (!ensureMsgf(Anomaly && HasFixture(), TEXT("Wire the lamp fixture in %s's construction script"), *GetNameSafe(GetOwner())))
 	{
 		return;
 	}
 	SetOutput(LitTint, 1.f);
 	if (Pawn->HasAuthority())
 	{
+		Anomaly->OnAnomalyDeath.AddUniqueDynamic(this, &ThisClass::Extinguish);
 		//注册事件，当有角色触发碰撞盒的重叠事件时触发函数
 		Pawn->OnActorBeginOverlap.AddUniqueDynamic(this, &ThisClass::WakeForPawn);
 		//注册控制器变化事件，以后控制器变化时调用
@@ -105,11 +123,25 @@ void UUWFeedingLamp::BeginPlay()
 	}
 }
 
+// 死亡后永久关闭灯具、音效和感知。
+void UUWFeedingLamp::Extinguish(AActor* Killer)
+{
+	bDisabled = true;
+	SetComponentTickEnabled(false);
+	Phase = EUWLampPhase::Blackout;
+	if (HasFixture())
+	{
+		Filament->Stop();
+		SetOutput(WarningTint, 0.f);
+	}
+	PublishReading(nullptr);
+}
+
 // 切换控制器时取消吞噬并重置黑板缓存。
 void UUWFeedingLamp::ControllerChanged(APawn* Pawn, AController* Previous, AController* Current)
 {
 	LastBoard.Reset();
-	if (Previous && !bEndingPlay)
+	if (Previous && !bDisabled)
 	{
 		// Leave unrelated passive abilities running when only the controller changes.
 		auto* ASC = Pawn->FindComponentByClass<UAbilitySystemComponent>();
@@ -119,15 +151,19 @@ void UUWFeedingLamp::ControllerChanged(APawn* Pawn, AController* Previous, ACont
 			ASC->CancelAbility(FeedingClass.GetDefaultObject());
 		}
 	}
-	SetComponentTickEnabled(Current != nullptr && !bEndingPlay);
+	SetComponentTickEnabled(Current != nullptr && !bDisabled);
 }
 
 // 解除路灯事件监听并停止检测和音效。
 void UUWFeedingLamp::EndPlay(const EEndPlayReason::Type Reason)
 {
-	bEndingPlay = true;
+	bDisabled = true;
 	if (auto* Pawn = Cast<APawn>(GetOwner()))
 	{
+		if (auto* Anomaly = Pawn->FindComponentByClass<UUWAnomalyComponent>())
+		{
+			Anomaly->OnAnomalyDeath.RemoveDynamic(this, &ThisClass::Extinguish);
+		}
 		Pawn->OnActorBeginOverlap.RemoveDynamic(this, &ThisClass::WakeForPawn);
 		Pawn->ReceiveControllerChangedDelegate.RemoveDynamic(this, &ThisClass::ControllerChanged);
 	}
@@ -139,10 +175,10 @@ void UUWFeedingLamp::EndPlay(const EEndPlayReason::Type Reason)
 	Super::EndPlay(Reason);
 }
 
-// 调查员靠近时唤醒路灯的光圈检测。
+// 目标靠近时唤醒路灯的光圈检测。
 void UUWFeedingLamp::WakeForPawn(AActor* Overlapped, AActor* Other)
 {
-	if (!bEndingPlay && GetOwner<APawn>()->GetController() && Other && Other->IsA<AUWInvestigatorCharacter>())
+	if (!bDisabled && GetOwner<APawn>()->GetController() && UW::Lamp::IsCandidate(GetOwner(), Other))
 	{
 		SetComponentTickEnabled(true);
 	}
@@ -156,60 +192,64 @@ bool UUWFeedingLamp::IsInLightPool(FVector Location) const
 		&& Local.SizeSquared2D() <= FMath::Square(Radius);
 }
 
-// 收集光圈内的有效调查员，并返回感应区内是否还有候选人。
-bool UUWFeedingLamp::CollectOccupants(TArray<AUWInvestigatorCharacter*>& Out) const
+// 收集光圈内的有效目标，并返回感应区内是否还有候选目标。
+bool UUWFeedingLamp::CollectOccupants(TArray<AActor*>& Out) const
 {
-	if (!IsValid(Proximity))
+	if (bDisabled || !IsValid(Proximity))
 	{
 		return false;
 	}
 	TArray<AActor*> Nearby;
-	Proximity->GetOverlappingActors(Nearby, AUWInvestigatorCharacter::StaticClass());
+	Proximity->GetOverlappingActors(Nearby, APawn::StaticClass());
+	bool bHasCandidate = false;
 	for (AActor* Actor : Nearby)
 	{
-		auto* Investigator = Cast<AUWInvestigatorCharacter>(Actor);
-		if (IsValid(Investigator) && Investigator->IsPlayerControlled()
-			&& Investigator->GetActorEnableCollision() && IsInLightPool(Investigator->GetActorLocation()))
+		if (!UW::Lamp::IsCandidate(GetOwner(), Actor))
 		{
-			Out.Add(Investigator);
+			continue;
+		}
+		bHasCandidate = true;
+		if (IsInLightPool(Actor->GetActorLocation()) && FUWAnomalyConflictResolver::IsValidTarget(GetOwner(), Actor))
+		{
+			Out.Add(Actor);
 		}
 	}
-	return !Nearby.IsEmpty();
+	return bHasCandidate;
 }
 
-// 重新采样并返回当前光圈内的调查员列表。
-TArray<AUWInvestigatorCharacter*> UUWFeedingLamp::SnapshotLightPool() const
+// 重新采样并返回当前光圈内的目标列表。
+TArray<AActor*> UUWFeedingLamp::SnapshotTargets() const
 {
-	TArray<AUWInvestigatorCharacter*> Occupants;
+	TArray<AActor*> Occupants;
 	CollectOccupants(Occupants);
 	return Occupants;
 }
 
 // 目标、阶段或黑板变化时通知蓝图更新黑板。
-void UUWFeedingLamp::PublishReading(AUWInvestigatorCharacter* Investigator)
+void UUWFeedingLamp::PublishReading(AActor* Target)
 {
 	auto* AI = Cast<AAIController>(GetOwner<APawn>()->GetController());
 	UBlackboardComponent* Board = AI ? AI->GetBlackboardComponent() : nullptr;
-	if (!Board || bEndingPlay)
+	if (!Board)
 	{
 		return;
 	}
-	if (LastBoard.Get() == Board && LastPhase == Phase && !LastInvestigator.IsStale()
-		&& LastInvestigator.Get() == Investigator)
+	if (LastBoard.Get() == Board && LastPhase == Phase && !LastTarget.IsStale()
+		&& LastTarget.Get() == Target)
 	{
 		return;
 	}
 	LastBoard = Board;
 	LastPhase = Phase;
-	LastInvestigator = Investigator;
-	OnReadingChanged.Broadcast(Board, Investigator, Phase);
+	LastTarget = Target;
+	OnTargetChanged.Broadcast(Board, Target, Phase);
 }
 
 // 更新光圈内的目标，并决定是否继续逐帧检测。
 void UUWFeedingLamp::RefreshReading()
 {
 	// The box only wakes the precise circle test. No decision or ability activation happens here.
-	TArray<AUWInvestigatorCharacter*> Occupants;
+	TArray<AActor*> Occupants;
 	const bool bNearby = CollectOccupants(Occupants);
 	SetComponentTickEnabled(bNearby || Phase == EUWLampPhase::Warning);
 	PublishReading(Occupants.IsEmpty() ? nullptr : Occupants[0]);
@@ -219,7 +259,7 @@ void UUWFeedingLamp::RefreshReading()
 void UUWFeedingLamp::TickComponent(float DeltaSeconds, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaSeconds, TickType, ThisTickFunction);
-	if (!GetOwner()->HasAuthority() || bEndingPlay || !HasFixture())
+	if (!GetOwner()->HasAuthority() || bDisabled || !HasFixture())
 	{
 		return;
 	}
@@ -259,7 +299,7 @@ void UUWFeedingLamp::PlayCue(USoundBase* Sound, float Duration)
 // 开始新一轮预警并返回轮次编号。
 int32 UUWFeedingLamp::StartWarning(float Seconds)
 {
-	if (bEndingPlay || Phase != EUWLampPhase::Lit || !HasFixture())
+	if (bDisabled || Phase != EUWLampPhase::Lit || !HasFixture())
 	{
 		return INDEX_NONE;
 	}
@@ -270,14 +310,13 @@ int32 UUWFeedingLamp::StartWarning(float Seconds)
 	SetOutput(FMath::Lerp(LitTint, WarningTint, .5f), 1.38f);
 	PlayCue(WarningSound, WarningDuration);
 	RefreshReading();
-	OnPhaseChanged.Broadcast(Phase);
 	return StartedCycle;
 }
 
-// 核对当前预警轮次后熄灯并通知阶段变化。
+// 核对当前预警轮次后熄灯并刷新黑板。
 bool UUWFeedingLamp::CutPower(int32 ExpectedCycle)
 {
-	if (bEndingPlay || Phase != EUWLampPhase::Warning || ExpectedCycle != CycleNumber)
+	if (bDisabled || Phase != EUWLampPhase::Warning || ExpectedCycle != CycleNumber)
 	{
 		return false;
 	}
@@ -285,33 +324,33 @@ bool UUWFeedingLamp::CutPower(int32 ExpectedCycle)
 	SetOutput(WarningTint, 0.f);
 	PlayCue(CutoutSound);
 	RefreshReading();
-	OnPhaseChanged.Broadcast(Phase);
-	return !bEndingPlay && Phase == EUWLampPhase::Blackout && ExpectedCycle == CycleNumber;
+	return !bDisabled && Phase == EUWLampPhase::Blackout && ExpectedCycle == CycleNumber;
 }
 
-// 仅在本轮熄灯仍有效时结算调查员死亡。
-void UUWFeedingLamp::ConsumeInvestigator(AUWInvestigatorCharacter* Investigator, int32 ExpectedCycle)
+// 标记当前熄灯轮次已结算，拒绝重复调用或过期回调。
+bool UUWFeedingLamp::ClaimBlackout(int32 ExpectedCycle)
 {
-	// A listener may have cancelled this activation or removed the lamp since the snapshot.
-	if (!bEndingPlay && Phase == EUWLampPhase::Blackout && ExpectedCycle == CycleNumber)
+	if (bDisabled || Phase != EUWLampPhase::Blackout || ExpectedCycle != CycleNumber || ResolvedCycle == ExpectedCycle)
 	{
-		auto* Mode = GetWorld()->GetAuthGameMode<AUWGameMode>();
-		if (Mode && Mode->ConsumeInvestigator(Investigator))
-		{
-			OnInvestigatorConsumed.Broadcast(Investigator);
-		}
+		return false;
 	}
+	ResolvedCycle = ExpectedCycle;
+	return true;
 }
 
 // 恢复常亮状态并重新检测灯下目标。
 void UUWFeedingLamp::Relight()
 {
-	if (!bEndingPlay && Phase != EUWLampPhase::Lit)
+	if (bDisabled || Phase == EUWLampPhase::Lit)
+	{
+		return;
+	}
+	const auto* Anomaly = GetOwner()->FindComponentByClass<UUWAnomalyComponent>();
+	if (Anomaly && !Anomaly->IsAnomalyDead())
 	{
 		Phase = EUWLampPhase::Lit;
 		Filament->Stop();
 		SetOutput(LitTint, 1.f);
 		RefreshReading();
-		OnPhaseChanged.Broadcast(Phase);
 	}
 }

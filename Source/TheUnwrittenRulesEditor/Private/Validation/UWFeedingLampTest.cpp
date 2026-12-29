@@ -9,6 +9,7 @@
 #include "BehaviorTree/BlackboardData.h"
 #include "Anomalies/AI/Tasks/UWBTTask_WaitForSignal.h"
 #include "Anomalies/Base/UWAnomalyPawn.h"
+#include "Anomalies/Data/UWAnomalyDefinition.h"
 #include "Anomalies/StreetLamp/UWFeedingLamp.h"
 #include "Anomalies/StreetLamp/Abilities/UWFeedingLampAbility.h"
 #include "Components/SpotLightComponent.h"
@@ -101,7 +102,11 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 	}
 	const auto* ParentBP = Actor->GetClass()->GetSuperClass();
 	TestEqual(TEXT("Lamp directly inherits the shared Blueprint"), ParentBP->GetFName(), FName(TEXT("BP_AnomalyPawn_C")));
-	TestTrue(TEXT("Feeding is a normal manual grant"), Actor->GetAnomalySetup().InitialAbilities.ContainsByPredicate(
+	if (!TestNotNull(TEXT("Lamp has an explicit definition"), Actor->AnomalyDefinition.Get()))
+	{
+		return false;
+	}
+	TestTrue(TEXT("Feeding is a normal manual grant"), Actor->AnomalyDefinition->AnomalySetup.InitialAbilities.ContainsByPredicate(
 		// 检查吞噬能力是否由行为树手动触发。
 		[Lamp](const FUWAbilityGrant& Row) { return Row.Ability == Lamp->GetFeedingAbility() && !Row.bActivateOnSpawn; }));
 	const auto* Timing = Lamp->GetFeedingAbility().GetDefaultObject();
@@ -146,7 +151,7 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	UBehaviorTree* Asset = Tree->GetRootTree();
-	TestTrue(TEXT("The controller used the configured tree"), Actor->GetAnomalySetup().BehaviorTree == Asset);
+	TestTrue(TEXT("The controller used the configured tree"), Actor->AnomalyDefinition->AnomalySetup.BehaviorTree == Asset);
 	TestEqual(TEXT("Authored behavior tree"), Asset->GetFName(), FName(TEXT("BT_FeedingLamp")));
 	TestTrue(TEXT("Behavior tree has an editable graph"), Asset->BTGraph && !Asset->BTGraph->Nodes.IsEmpty());
 	// 检查蓝图是否包含有节点的事件图。
@@ -172,7 +177,7 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 	Move(0);
 	Advance(.16f);
 	TestTrue(TEXT("Disabling the tree stops attacks, not perception"),
-		Board->GetValueAsObject(TEXT("Investigator")) == Player && Lamp->CycleNumber == 0
+		Board->GetValueAsObject(TEXT("Target")) == Player && Lamp->CycleNumber == 0
 		&& !ASC->HasMatchingGameplayTag(Busy));
 	Move(-R - 100.f);
 	Advance(.06f);
@@ -183,7 +188,7 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Touching with capsule only is safe"), Lamp->CycleNumber == 0);
 	Move(-R + 5.f);
 	Advance(.05f);
-	TestTrue(TEXT("Blackboard target and live warning branch"), Board->GetValueAsObject(TEXT("Investigator")) == Player
+	TestTrue(TEXT("Blackboard target and live warning branch"), Board->GetValueAsObject(TEXT("Target")) == Player
 		&& Board->GetValueAsEnum(TEXT("Phase")) == uint8(EUWLampPhase::Warning)
 		&& Tree->GetActiveNode() && Tree->GetActiveNode()->IsA<UUWBTTask_WaitForSignal>());
 	if (!TestTrue(TEXT("Crossing starts one active warning"), Lamp->Phase == EUWLampPhase::Warning
@@ -200,7 +205,7 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 	Move(-R - 70.f);
 	Advance(Timing->WarningSeconds - .29f);
 	TestTrue(TEXT("Blackboard cleared on exit, tree waits for the active ability"),
-		!Board->GetValueAsObject(TEXT("Investigator"))
+		!Board->GetValueAsObject(TEXT("Target"))
 		&& Board->GetValueAsEnum(TEXT("Phase")) == uint8(EUWLampPhase::Blackout)
 		&& Tree->GetActiveNode() && Tree->GetActiveNode()->IsA<UUWBTTask_WaitForSignal>()
 		&& ASC->HasMatchingGameplayTag(Busy));

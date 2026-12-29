@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 #include "AbilitySystemInterface.h"
-#include "Anomalies/Types/UWAnomalySetup.h"
 #include "GameFramework/Pawn.h"
 #include "UWAnomalyPawn.generated.h"
 
@@ -25,14 +24,6 @@ public:
 	/** 选择共享配置。关卡中的实例也可以单独指定其他配置。 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Anomaly", meta=(ExposeOnSpawn=true))
 	TObjectPtr<UUWAnomalyDefinition> AnomalyDefinition;
-
-	// 读取数据资产中的配置，兼容仍使用内联配置的旧蓝图。
-	UFUNCTION(BlueprintGetter, Category="Anomaly")
-	FUWAnomalySetup GetAnomalySetup() const;
-
-	// 保留原序列化字段和蓝图取值节点，迁移后不再提供第二套可编辑配置。
-	UPROPERTY(BlueprintReadOnly, BlueprintGetter=GetAnomalySetup, Category="Anomaly")
-	FUWAnomalySetup AnomalySetup;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Anomaly|Components")
 	TObjectPtr<UUWAnomalyComponent> AnomalyComponent;

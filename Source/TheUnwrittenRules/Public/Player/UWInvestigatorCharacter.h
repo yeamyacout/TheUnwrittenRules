@@ -6,13 +6,13 @@
 #include "GameplayEffectTypes.h"
 #include "GameFramework/Character.h"
 #include "GAS/Types/UWGrantedHandles.h"
-#include "Player/Abilities/UWInvestigatorAbilitySet.h"
 #include "UWInvestigatorCharacter.generated.h"
 
 class UAbilitySystemComponent;
 class UUWGA_Sprint;
-class UUWGA_Crouch;
+class UUWInvestigatorDefinition;
 class UUWGA_Vault;
+class UUWInvestigatorFootsteps;
 class UUWInvestigatorAttributeSet;
 class UCameraComponent;
 class USceneComponent;
@@ -43,13 +43,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Investigator|Input")
 	void LookAround(FVector2D Axis);
 
-	// 根据按键状态请求蹲下或起身。
-	UFUNCTION(BlueprintCallable, Category="Investigator|Input")
-	void SetCrouchHeld(bool bHeld);
+	// 按精确输入标签把按下和松开事件转交给本角色的能力。
+	UFUNCTION(BlueprintCallable, Category="Investigator|Input", meta=(GameplayTagFilter="Input"))
+	void SetAbilityInput(FGameplayTag InputTag, bool bPressed);
 
-	// 记录玩家是否按住冲刺键。
-	UFUNCTION(BlueprintCallable, Category="Investigator|Movement")
-	void SetSprintHeld(bool bHeld);
+	/** 创建调查员时选定配置，可通过延迟生成给不同调查员指定不同定义。 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Investigator", meta=(ExposeOnSpawn=true))
+	TObjectPtr<UUWInvestigatorDefinition> InvestigatorDefinition;
 
 	// 返回当前剩余体力的比例。
 	UFUNCTION(BlueprintPure, Category="Investigator|Movement")
@@ -73,14 +73,6 @@ public:
 	// 返回平滑处理后的蹲伏混合权重。
 	UFUNCTION(BlueprintPure, Category="Investigator|Movement")
 	float GetCrouchAlpha() const { return FMath::SmoothStep(0.f, 1.f, StanceProgress); }
-
-	// 返回调查员当前的移动步态。
-	// One unit per gait, independent of Blueprint speed changes.
-	float GetGait(float Speed) const;
-
-	// 检查障碍物、净空和落点，条件满足时开始翻越。
-	UFUNCTION(BlueprintCallable, Category="Investigator|Movement")
-	bool TryVault();
 
 	// 判断调查员是否已被吞噬。
 	UFUNCTION(BlueprintPure, Category="Investigator")
@@ -112,25 +104,8 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Investigator|GAS")
 	TObjectPtr<UUWInvestigatorAttributeSet> Attributes;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|GAS", meta=(AllowAbstract="false"))
-	TSubclassOf<UUWGA_Sprint> SprintAbility;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|GAS", meta=(AllowAbstract="false"))
-	TSubclassOf<UUWGA_Crouch> CrouchAbility;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|GAS", meta=(AllowAbstract="false"))
-	TSubclassOf<UUWGA_Vault> VaultAbility;
-
-	/** 在这里直接添加额外的能力和效果，三个移动能力保留独立的按键绑定。 */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|GAS")
-	FUWInvestigatorAbilitySet InitialGrants;
-
-	/** 可选的共用配置。能力同类时优先使用本蓝图配置，效果先应用表格再应用本蓝图。 */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|GAS", meta=(RowType="/Script/TheUnwrittenRules.UWInvestigatorAbilitySet"))
-	FDataTableRowHandle SharedAbilitySet;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Movement", meta=(ClampMin="1"))
-	float InitialMaxStamina = 100.f;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Investigator|Audio")
+	TObjectPtr<UUWInvestigatorFootsteps> Footsteps;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Investigator|Vault")
 	TObjectPtr<UUWVaultComponent> VaultComponent;
@@ -150,24 +125,6 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|View", meta=(ClampMin="0.05", Units="s"))
 	float StanceBlendTime = 0.23f;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Movement", meta=(ClampMin="1", Units="cm/s"))
-	float WalkSpeed = 240.f;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Movement", meta=(ClampMin="1", Units="cm/s"))
-	float SprintSpeed = 470.f;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Movement", meta=(ClampMin="0.1", Units="s"))
-	float SprintDuration = 6.f;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Movement", meta=(ClampMin="0.1", Units="s"))
-	float RecoveryDuration = 8.f;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Movement", meta=(ClampMin="0", Units="s"))
-	float RecoveryDelay = 1.f;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Movement", meta=(ClampMin="0.01", ClampMax="1"))
-	float SprintRestartFraction = 0.25f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Vault", meta=(ClampMin="40", Units="cm"))
 	float VaultReach = 105.f;
@@ -190,10 +147,12 @@ private:
 	friend class UUWGA_Sprint;
 	friend class UUWGA_Vault;
 
-	// 使用本角色的蓝图默认值初始化属性和移动能力。
+	// 使用数据资产初始化本角色的属性和能力。
 	void InitializeInvestigatorGAS();
-	// 授予移动能力和额外能力，再依次应用出生效果。
+	// 按数据资产授予能力，再依次应用出生效果。
 	void GrantInitialAbilitiesAndEffects();
+	// 在初始化失败或角色离场时回收当前调查员的授予和缓存。
+	void ReleaseInvestigatorGrants();
 	// 首次接管时只尝试一次标记为出生激活的能力。
 	void ActivateStartupAbilities();
 	// 检查按键、移动状态和冲刺资格。
@@ -210,8 +169,6 @@ private:
 	FUWGrantedHandles Grants;
 	TArray<FGameplayAbilitySpecHandle> PendingStartupAbilities;
 	FGameplayAbilitySpecHandle SprintHandle;
-	FGameplayAbilitySpecHandle CrouchHandle;
-	FGameplayAbilitySpecHandle VaultHandle;
 	FGameplayEffectSpecHandle StaminaDeltaSpec;
 
 	// 标记调查员已死亡并停止移动与碰撞。
@@ -226,6 +183,5 @@ private:
 	float StanceProgress = 0.f;
 	float StanceHalfHeightDelta = 0.f;
 	float RecoveryRemaining = 0.f;
-	bool bSprintHeld = false;
 	bool bOwnsExhaustionTag = false;
 };

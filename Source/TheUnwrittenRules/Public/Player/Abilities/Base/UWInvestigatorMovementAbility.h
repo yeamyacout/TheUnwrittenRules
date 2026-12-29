@@ -15,6 +15,14 @@ public:
 	UUWInvestigatorMovementAbility();
 
 protected:
+	/** 按住型动作松键时结束，翻越等动作由自身决定结束时机。 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Movement")
+	bool bEndOnInputRelease = true;
+
+	// 松开按键时结束按住型动作。
+	virtual void InputReleased(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
+		FGameplayAbilityActivationInfo ActivationInfo) override;
+
 	// 提交能力并启动具体动作，启动失败时结束能力。
 	virtual void ActivateAbility(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
 		FGameplayAbilityActivationInfo ActivationInfo, const FGameplayEventData* TriggerEventData) override;

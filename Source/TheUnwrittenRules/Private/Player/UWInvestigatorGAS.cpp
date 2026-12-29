@@ -3,10 +3,8 @@
 #include "AbilitySystemComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameplayTags/UWGameplayTags.h"
-#include "Player/Abilities/Movement/UWGA_Sprint.h"
-#include "Player/Abilities/Movement/UWGA_Crouch.h"
-#include "Player/Abilities/Movement/UWGA_Vault.h"
 #include "Player/Attributes/UWInvestigatorAttributeSet.h"
+#include "Player/Data/UWInvestigatorDefinition.h"
 #include "Player/Effects/UWGE_StaminaDelta.h"
 
 namespace UWPlayerStateTags = UWGameplayTags::State::Investigator;
@@ -17,7 +15,7 @@ UAbilitySystemComponent* AUWInvestigatorCharacter::GetAbilitySystemComponent() c
 	return Abilities;
 }
 
-// 从本角色的蓝图参数创建初始属性，重生时由新角色重新初始化。
+// 从调查员数据资产创建初始属性，重生时由新角色重新初始化。
 void AUWInvestigatorCharacter::InitializeInvestigatorGAS()
 {
 	Abilities->InitAbilityActorInfo(this, this);
@@ -26,15 +24,28 @@ void AUWInvestigatorCharacter::InitializeInvestigatorGAS()
 		return;
 	}
 
+	if (!IsValid(InvestigatorDefinition))
+	{
+		UE_LOG(LogTemp, Error, TEXT("%s: assign an InvestigatorDefinition before spawning."), *GetPathName());
+		return;
+	}
+	const auto& Definition = *InvestigatorDefinition;
+	FUWGrantValidation Issues;
+	Definition.ValidateSetup(Issues);
+	if (!Issues.Report(Definition.GetPathName()))
+	{
+		return;
+	}
+
 	using FAttributes = UUWInvestigatorAttributeSet;
-	const float Capacity = FMath::Max(1.f, InitialMaxStamina);
+	const float Capacity = Definition.InitialMaxStamina;
 	Abilities->SetNumericAttributeBase(FAttributes::GetMaxStaminaAttribute(), Capacity);
 	Abilities->SetNumericAttributeBase(FAttributes::GetStaminaAttribute(), Capacity);
-	Abilities->SetNumericAttributeBase(FAttributes::GetStaminaConsumptionRateAttribute(), Capacity / FMath::Max(0.1f, SprintDuration));
-	Abilities->SetNumericAttributeBase(FAttributes::GetStaminaRecoveryRateAttribute(), Capacity / FMath::Max(0.1f, RecoveryDuration));
-	Abilities->SetNumericAttributeBase(FAttributes::GetWalkSpeedAttribute(), WalkSpeed);
-	Abilities->SetNumericAttributeBase(FAttributes::GetSprintSpeedAttribute(), SprintSpeed);
-	Abilities->SetNumericAttributeBase(FAttributes::GetCrouchSpeedAttribute(), GetCharacterMovement()->MaxWalkSpeedCrouched);
+	Abilities->SetNumericAttributeBase(FAttributes::GetStaminaConsumptionRateAttribute(), Definition.StaminaConsumptionRate);
+	Abilities->SetNumericAttributeBase(FAttributes::GetStaminaRecoveryRateAttribute(), Definition.StaminaRecoveryRate);
+	Abilities->SetNumericAttributeBase(FAttributes::GetWalkSpeedAttribute(), Definition.WalkSpeed);
+	Abilities->SetNumericAttributeBase(FAttributes::GetSprintSpeedAttribute(), Definition.SprintSpeed);
+	Abilities->SetNumericAttributeBase(FAttributes::GetCrouchSpeedAttribute(), Definition.CrouchSpeed);
 	ApplyMovementSpeed(false);
 
 	for (const FGameplayAttribute& Attribute : { FAttributes::GetStaminaAttribute(), FAttributes::GetMaxStaminaAttribute() })
@@ -55,53 +66,54 @@ void AUWInvestigatorCharacter::InitializeInvestigatorGAS()
 	// 同一调查员复用体力变化规格，每次应用前更新来源标签和本次增量。
 	StaminaDeltaSpec = Abilities->MakeOutgoingSpec(UUWGE_StaminaDelta::StaticClass(), 1.f, Abilities->MakeEffectContext());
 
+	if (!StaminaDeltaSpec.IsValid())
+	{
+		UE_LOG(LogTemp, Error, TEXT("%s: failed to create stamina effect."), *GetPathName());
+		return;
+	}
 	GrantInitialAbilitiesAndEffects();
 }
 
-// 保留三个按键绑定，再合并角色和共用表格中的初始能力与效果。
+// 按数据资产授予能力，再依次应用出生效果。
 void AUWInvestigatorCharacter::GrantInitialAbilitiesAndEffects()
 {
-	const FUWInvestigatorAbilitySet* Shared = SharedAbilitySet.IsNull() ? nullptr
-		: SharedAbilitySet.GetRow<FUWInvestigatorAbilitySet>(TEXT("Investigator.SharedAbilitySet"));
-
-	SprintHandle = Grants.GiveAbility(*Abilities, this, SprintAbility);
-	CrouchHandle = Grants.GiveAbility(*Abilities, this, CrouchAbility);
-	VaultHandle = Grants.GiveAbility(*Abilities, this, VaultAbility);
-
-	// 人物能力优先于共用表格，效果按共用表格、人物配置的顺序应用。
-	const FUWInvestigatorAbilitySet* Local = &InitialGrants;
-	for (const auto* Set : { Local, Shared })
+	for (const auto& Row : InvestigatorDefinition->InitialAbilities)
 	{
-		if (!Set)
+		FGameplayAbilitySpecHandle Handle;
+		if (!Grants.GiveAbility(*Abilities, this, Handle, Row.Ability, Row.Level, Row.InputTag))
+		{
+			ReleaseInvestigatorGrants();
+			return;
+		}
+		if (IsActorBeingDestroyed() || bConsumed)
+		{
+			return;
+		}
+		if (!Handle.IsValid())
 		{
 			continue;
 		}
-		for (const FUWAbilityGrant& Row : Set->InitialAbilities)
+		// 体力循环只缓存冲刺能力的运行时句柄，换键不影响冲刺判定。
+		if (Row.Ability.GetDefaultObject()->GetAssetTags().HasTagExact(UWGameplayTags::Ability::Investigator::Sprint))
 		{
-			const auto Handle = Grants.GiveAbility(*Abilities, this, Row.Ability, Row.Level);
-			if (IsActorBeingDestroyed() || bConsumed)
-			{
-				return;
-			}
-			if (Handle.IsValid() && Row.bActivateOnSpawn)
-			{
-				PendingStartupAbilities.Add(Handle);
-			}
+			SprintHandle = Handle;
+		}
+		if (Row.bActivateOnSpawn)
+		{
+			PendingStartupAbilities.Add(Handle);
 		}
 	}
-	for (const auto* Set : { Shared, Local })
+	for (const auto& Row : InvestigatorDefinition->InitialEffects)
 	{
-		if (!Set)
+		if (Row.Effect && !Grants.ApplyEffect(*Abilities, this, Row))
 		{
-			continue;
+			UE_LOG(LogTemp, Error, TEXT("%s: failed to apply %s."), *GetPathName(), *Row.Effect->GetName());
+			ReleaseInvestigatorGrants();
+			return;
 		}
-		for (const FUWEffectGrant& Row : Set->InitialEffects)
+		if (IsActorBeingDestroyed() || bConsumed)
 		{
-			Grants.ApplyEffect(*Abilities, this, Row);
-			if (IsActorBeingDestroyed() || bConsumed)
-			{
-				return;
-			}
+			return;
 		}
 	}
 }
@@ -127,7 +139,12 @@ void AUWInvestigatorCharacter::ActivateStartupAbilities()
 		{
 			break;
 		}
-		Abilities->TryActivateAbility(Handle, false);
+		if (!Abilities->TryActivateAbility(Handle, false))
+		{
+			UE_LOG(LogTemp, Error, TEXT("%s: startup ability %s failed."), *GetPathName(), *Handle.ToString());
+			ReleaseInvestigatorGrants();
+			return;
+		}
 	}
 }
 
@@ -142,23 +159,70 @@ void AUWInvestigatorCharacter::NotifyControllerChanged()
 	}
 }
 
-// 仅清理本次出生授予的能力和持续效果，保留其他来源的独立授予。
-void AUWInvestigatorCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
+// 在初始化失败或角色离场时回收当前调查员的授予和缓存。
+void AUWInvestigatorCharacter::ReleaseInvestigatorGrants()
 {
-	bSprintHeld = false;
+	SprintHandle = FGameplayAbilitySpecHandle();
 	PendingStartupAbilities.Reset();
 	Grants.RemoveFrom(*Abilities);
 	StaminaDeltaSpec.Clear();
+}
+
+// 离场时保留其他来源的独立授予。
+void AUWInvestigatorCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	ReleaseInvestigatorGrants();
 	Super::EndPlay(EndPlayReason);
 }
 
-// 保留按键意图，允许力竭恢复、落地或结束翻越后继续冲刺。
-void AUWInvestigatorCharacter::SetSprintHeld(bool bHeld)
+// 按精确输入标签把按下和松开事件转交给本角色的能力。
+void AUWInvestigatorCharacter::SetAbilityInput(FGameplayTag InputTag, bool bPressed)
 {
-	bSprintHeld = bHeld && !bConsumed;
-	if (!bSprintHeld)
+	if (bConsumed || !InputTag.IsValid())
 	{
-		FUWGrantedHandles::CancelIfActive(*Abilities, SprintHandle);
+		return;
+	}
+
+	FScopedAbilityListLock Lock(*Abilities);
+	for (FGameplayAbilitySpec& Spec : Abilities->GetActivatableAbilities())
+	{
+		if (Spec.PendingRemove || !Spec.GetDynamicSpecSourceTags().HasTagExact(InputTag))
+		{
+			continue;
+		}
+		if (Spec.InputPressed == bPressed)
+		{
+			return;
+		}
+		Spec.InputPressed = bPressed;
+		if (!Spec.IsActive())
+		{
+			// 冲刺由体力循环在真正移动时启动，按住不动不会反复提交。
+			if (bPressed && Spec.Handle != SprintHandle)
+			{
+				Abilities->TryActivateAbility(Spec.Handle, false);
+			}
+			return;
+		}
+
+		auto* Instance = Spec.GetPrimaryInstance();
+		const FPredictionKey Key = Instance
+			? Instance->GetCurrentActivationInfoRef().GetActivationPredictionKey() : FPredictionKey();
+		if (bPressed)
+		{
+			Abilities->AbilitySpecInputPressed(Spec);
+		}
+		else
+		{
+			Abilities->AbilitySpecInputReleased(Spec);
+		}
+		// 将输入同步给蓝图的 Wait Input Press 和 Wait Input Release 任务。
+		if (Spec.IsActive())
+		{
+			Abilities->InvokeReplicatedEvent(bPressed ? EAbilityGenericReplicatedEvent::InputPressed
+				: EAbilityGenericReplicatedEvent::InputReleased, Spec.Handle, Key);
+		}
+		return;
 	}
 }
 
@@ -177,7 +241,8 @@ bool AUWInvestigatorCharacter::IsSprinting() const
 // 动画可以在移动更新之前读取冲刺意图。
 bool AUWInvestigatorCharacter::HasSprintIntent() const
 {
-	return bSprintHeld && SprintHandle.IsValid() && !bConsumed && !bIsCrouched && !IsVaulting()
+	const auto* Sprint = SprintHandle.IsValid() ? Abilities->FindAbilitySpecFromHandle(SprintHandle) : nullptr;
+	return Sprint && Sprint->InputPressed && !bConsumed && !bIsCrouched && !IsVaulting()
 		&& !GetCharacterMovement()->bWantsToCrouch && Attributes->GetStamina() > 0.f
 		&& !Abilities->HasMatchingGameplayTag(UWPlayerStateTags::Exhausted)
 		&& !Abilities->HasMatchingGameplayTag(UWPlayerStateTags::BlockSprint);
@@ -213,7 +278,7 @@ void AUWInvestigatorCharacter::OnStaminaChanged(const FOnAttributeChangeData& Ch
 		bOwnsExhaustionTag = true;
 		Abilities->AddLooseGameplayTag(UWPlayerStateTags::Exhausted);
 	}
-	else if (bOwnsExhaustionTag && GetStaminaFraction() >= SprintRestartFraction)
+	else if (bOwnsExhaustionTag && GetStaminaFraction() >= InvestigatorDefinition->SprintRestartFraction)
 	{
 		bOwnsExhaustionTag = false;
 		Abilities->RemoveLooseGameplayTag(UWPlayerStateTags::Exhausted);
@@ -231,19 +296,21 @@ void AUWInvestigatorCharacter::OnMovementBlocked(FGameplayTag Tag, int32 Count)
 	{
 		FUWGrantedHandles::CancelIfActive(*Abilities, SprintHandle);
 	}
-	else if (Tag == UWPlayerStateTags::BlockCrouch)
+	else if (Tag == UWPlayerStateTags::BlockCrouch || Tag == UWPlayerStateTags::BlockVault)
 	{
-		FUWGrantedHandles::CancelIfActive(*Abilities, CrouchHandle);
-	}
-	else if (Tag == UWPlayerStateTags::BlockVault)
-	{
-		FUWGrantedHandles::CancelIfActive(*Abilities, VaultHandle);
+		const FGameplayTagContainer BlockedAbilities(Tag == UWPlayerStateTags::BlockCrouch
+			? UWGameplayTags::Ability::Investigator::Crouch.GetTag() : UWGameplayTags::Ability::Investigator::Vault.GetTag());
+		Abilities->CancelAbilities(&BlockedAbilities);
 	}
 }
 
 // 依据实际冲刺状态计算本帧消耗或恢复，再用即时 GE 写入属性集。
 void AUWInvestigatorCharacter::UpdateStamina(float DeltaSeconds)
 {
+	if (!StaminaDeltaSpec.IsValid())
+	{
+		return;
+	}
 	const bool bWantsSprint = CanSprintNow();
 	const bool bWasSprinting = IsSprinting();
 	if (bWantsSprint && !bWasSprinting)
@@ -259,7 +326,7 @@ void AUWInvestigatorCharacter::UpdateStamina(float DeltaSeconds)
 	if (IsSprinting())
 	{
 		Delta = -DeltaSeconds * Attributes->GetStaminaConsumptionRate();
-		RecoveryRemaining = RecoveryDelay;
+		RecoveryRemaining = InvestigatorDefinition->RecoveryDelay;
 	}
 	else
 	{
@@ -270,31 +337,11 @@ void AUWInvestigatorCharacter::UpdateStamina(float DeltaSeconds)
 			Delta = RecoverySeconds * Attributes->GetStaminaRecoveryRate();
 		}
 	}
-	if (Delta != 0.f && StaminaDeltaSpec.IsValid())
+	if (Delta != 0.f)
 	{
 		FGameplayEffectSpec& Spec = *StaminaDeltaSpec.Data.Get();
 		Spec.RecaptureSourceActorTags();
 		Spec.SetSetByCallerMagnitude(UWGameplayTags::Data::Investigator::StaminaDelta, Delta);
 		Abilities->ApplyGameplayEffectSpecToSelf(Spec);
 	}
-}
-
-// 根据控制器传来的按键状态控制蹲伏能力。
-void AUWInvestigatorCharacter::SetCrouchHeld(bool bHeld)
-{
-	if (!bHeld)
-	{
-		FUWGrantedHandles::CancelIfActive(*Abilities, CrouchHandle);
-	}
-	else if (CrouchHandle.IsValid() && !bConsumed)
-	{
-		Abilities->TryActivateAbility(CrouchHandle, false);
-	}
-}
-
-// 蓝图需要真实的起跨结果，不能只看 GAS 是否接受激活请求。
-bool AUWInvestigatorCharacter::TryVault()
-{
-	return !bConsumed && !IsVaulting() && VaultHandle.IsValid()
-		&& Abilities->TryActivateAbility(VaultHandle, false) && IsVaulting();
 }

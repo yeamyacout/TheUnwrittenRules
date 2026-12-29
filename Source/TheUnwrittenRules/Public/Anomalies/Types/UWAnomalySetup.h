@@ -24,6 +24,14 @@ struct THEUNWRITTENRULES_API FUWAnomalySetup
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Anomaly", meta=(Categories="Anomaly.Disposition"))
 	FGameplayTag Disposition;
 
+	/** 自身等级高于攻击者时，阻止整批击杀后是否反杀攻击者。 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Anomaly|Conflict")
+	bool bCounterKill = true;
+
+	/** 自身不会因怪异冲突死亡，仍按当前等级判断能否保护同批目标。 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Anomaly|Conflict")
+	bool bIndestructible = false;
+
 	/** Grant at spawn. Removing a row removes that grant on the next spawn. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Anomaly", meta=(TitleProperty="Ability"))
 	TArray<FUWAbilityGrant> InitialAbilities;

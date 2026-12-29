@@ -137,6 +137,16 @@ bool UUWVaultComponent::TryVault(float Reach, float MaxHeight, float MaxDepth, f
 		return false;
 	}
 
+	const auto* Anim = Cast<UUWInvestigatorAnimInstance>(Character->GetMesh()->GetAnimInstance());
+	if (!Anim || !Anim->ActiveMotion)
+	{
+		return false;
+	}
+	if (!FMath::IsFinite(DurationSeconds) || DurationSeconds < 0.1f)
+	{
+		UE_LOG(LogTemp, Error, TEXT("%s: invalid VaultDuration %g."), *Character->GetPathName(), DurationSeconds);
+		return false;
+	}
 	UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
 	if (!Movement || Movement->bWantsToCrouch || !Movement->IsMovingOnGround())
 	{
@@ -154,7 +164,7 @@ bool UUWVaultComponent::TryVault(float Reach, float MaxHeight, float MaxDepth, f
 	VaultStartFacing = VaultBodyFacing = Character->GetActorQuat();
 	VaultFacing = Probe.Forward.ToOrientationQuat();
 	VaultMeshOrigin = Character->GetMesh()->GetRelativeTransform();
-	VaultDuration = FMath::Max(0.1f, DurationSeconds);
+	VaultDuration = DurationSeconds;
 	Movement->DisableMovement();
 	VaultTime = 0.f;
 	bVaulting = true;

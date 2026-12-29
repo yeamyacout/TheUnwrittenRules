@@ -5,6 +5,8 @@
 #include "Engine/DataAsset.h"
 #include "UWAnomalyDefinition.generated.h"
 
+struct FUWGrantValidation;
+
 /** 固定型和移动型怪异共用的初始配置，运行时状态由各实例的能力组件管理。 */
 UCLASS(BlueprintType, meta=(DisplayName="Anomaly Definition"))
 class THEUNWRITTENRULES_API UUWAnomalyDefinition : public UPrimaryDataAsset
@@ -12,6 +14,13 @@ class THEUNWRITTENRULES_API UUWAnomalyDefinition : public UPrimaryDataAsset
 	GENERATED_BODY()
 
 public:
+	// 检查等级、初始授予和可选的行为树。
+	virtual void ValidateSetup(FUWGrantValidation& Issues) const;
+#if WITH_EDITOR
+	// 在编辑器验证数据资产时报告错误。
+	virtual EDataValidationResult IsDataValid(FDataValidationContext& Context) const override;
+#endif
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Anomaly", meta=(ShowOnlyInnerProperties))
 	FUWAnomalySetup AnomalySetup;
 };

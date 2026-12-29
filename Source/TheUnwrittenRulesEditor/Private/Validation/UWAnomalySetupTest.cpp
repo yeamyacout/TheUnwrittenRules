@@ -1,6 +1,7 @@
 #include "Validation/UWAnomalyTestTypes.h"
 
 #include "AbilitySystemComponent.h"
+#include "Anomalies/Components/UWAnomalyComponent.h"
 #include "GameplayTags/UWGameplayTags.h"
 #include "Anomalies/Attributes/UWAnomalyAttributeSet.h"
 
@@ -19,6 +20,8 @@ void UUWTestAnomalyAbility::ActivateAbility(const FGameplayAbilitySpecHandle Han
 	const UAbilitySystemComponent* ASC = ActorInfo->AbilitySystemComponent.Get();
 	LevelAtActivation = ASC->GetNumericAttribute(UUWAnomalyAttributeSet::GetAnomalyLevelAttribute());
 	bSawManualGrant = ASC->FindAbilitySpecFromClass(UUWTestManualAnomalyAbility::StaticClass()) != nullptr;
+	const auto* Anomaly = ActorInfo->AvatarActor->FindComponentByClass<UUWAnomalyComponent>();
+	bCanAttackBeforeAI = Anomaly && Anomaly->CanParticipateInConflict() && !Anomaly->IsAnomalyReady();
 }
 
 // 创建持续提高怪异等级的测试效果。
@@ -36,8 +39,8 @@ UUWTestAnomalyEffect::UUWTestAnomalyEffect()
 #include "Anomalies/AI/UWAnomalyAIController.h"
 #include "Anomalies/Base/UWAnomalyCharacter.h"
 #include "Anomalies/Base/UWAnomalyPawn.h"
-#include "Anomalies/Components/UWAnomalyComponent.h"
 #include "Anomalies/Data/UWAnomalyDefinition.h"
+#include "GAS/Types/UWGrantedHandles.h"
 #include "Anomalies/Types/UWAnomalySetup.h"
 #include "Anomalies/StreetLamp/UWFeedingLamp.h"
 #include "Anomalies/StreetLamp/Abilities/UWFeedingLampAbility.h"
@@ -111,7 +114,7 @@ bool FUWAnomalySetupTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	const auto LampSetup = LampDefaults->GetAnomalySetup();
+	const auto& LampSetup = LampDefaults->AnomalyDefinition->AnomalySetup;
 	if (!TestNotNull(TEXT("Lamp has an assigned behavior tree"), LampSetup.BehaviorTree.Get()))
 	{
 		return false;
@@ -143,6 +146,21 @@ bool FUWAnomalySetupTest::RunTest(const FString& Parameters)
 	Floor->SetWorldLocation(FVector(0, 0, -10));
 	Floor->RegisterComponent();
 
+	// 在授予前同时报告错误等级，保留作者填写的数值。
+	auto* InvalidDefinition = NewObject<UUWAnomalyDefinition>();
+	auto& Invalid = InvalidDefinition->AnomalySetup;
+	Invalid.AnomalyLevel = 0;
+	auto& BadAbility = Invalid.InitialAbilities.AddDefaulted_GetRef();
+	BadAbility.Ability = UUWTestAnomalyAbility::StaticClass();
+	BadAbility.Level = -1;
+	auto& BadEffect = Invalid.InitialEffects.AddDefaulted_GetRef();
+	BadEffect.Effect = UUWTestAnomalyEffect::StaticClass();
+	BadEffect.Level = 0.f;
+	FUWGrantValidation Issues;
+	InvalidDefinition->ValidateSetup(Issues);
+	TestEqual(TEXT("Reject invalid anomaly, GA and GE levels"), Issues.Errors.Num(), 3);
+	TestTrue(TEXT("Validation preserves authored levels"), Invalid.AnomalyLevel == 0 && BadAbility.Level == -1 && BadEffect.Level == 0.f);
+
 	FUWAnomalySetup Setup;
 	Setup.AnomalyLevel = 4;
 	Setup.Disposition = UWGameplayTags::Anomaly::Disposition::Helpful;
@@ -164,9 +182,7 @@ bool FUWAnomalySetupTest::RunTest(const FString& Parameters)
 	// 验证一类怪异的能力、效果、控制器接管和资源清理。
 	auto CheckFamily = [&]<typename PawnType>(UClass* Parent, const FVector& Position)
 	{
-		const auto ParentSetup = Parent->GetDefaultObject<PawnType>()->GetAnomalySetup();
-		TestTrue(TEXT("Base is unconfigured"), ParentSetup.InitialAbilities.IsEmpty()
-			&& ParentSetup.InitialEffects.IsEmpty() && !ParentSetup.BehaviorTree);
+		TestNull(TEXT("Base is unconfigured"), Parent->GetDefaultObject<PawnType>()->AnomalyDefinition.Get());
 
 		UClass* Child = MakeChild<PawnType>(Parent, Setup);
 		if (!TestNotNull(TEXT("Compiled child Blueprint"), Child))
@@ -203,6 +219,7 @@ bool FUWAnomalySetupTest::RunTest(const FString& Parameters)
 		const auto* Instance = Cast<UUWTestAnomalyAbility>(Passive->GetPrimaryInstance());
 		TestTrue(TEXT("Auto activation saw the other grant and both effects"),
 			Instance && Instance->bSawManualGrant && Instance->LevelAtActivation == 8.f);
+		TestTrue(TEXT("Startup GA can fight before AI readiness"), Instance && Instance->bCanAttackBeforeAI);
 		const auto OriginalHandle = Passive->Handle;
 		TestTrue(TEXT("Manual ability can be activated"), ASC->TryActivateAbility(Manual->Handle, false));
 		TArray<float> EffectLevels;
@@ -217,12 +234,14 @@ bool FUWAnomalySetupTest::RunTest(const FString& Parameters)
 			&& EffectLevels.Contains(2.f) && EffectLevels.Contains(7.f));
 
 		Control->UnPossess();
+		TestFalse(TEXT("Tree needs a controller to be ready"), Actor->AnomalyComponent->IsAnomalyReady());
 		Test.TickTestWorld(.02f);
 		Control->Possess(Actor);
 		Test.TickTestWorld(.02f);
 		Test.TickTestWorld(.02f);
 		TestTrue(TEXT("Repossession restarts behavior without duplicating GAS"),
-			ActiveTree(*Actor) == Setup.BehaviorTree && ASC->FindAbilitySpecFromHandle(OriginalHandle)
+			Actor->AnomalyComponent->IsAnomalyReady() && ActiveTree(*Actor) == Setup.BehaviorTree
+			&& ASC->FindAbilitySpecFromHandle(OriginalHandle)
 			&& ASC->GetActivatableAbilities().Num() == 2 && Actor->AnomalyComponent->GetAnomalyLevel() == 8.f);
 		if constexpr (std::is_same_v<PawnType, AUWAnomalyCharacter>)
 		{

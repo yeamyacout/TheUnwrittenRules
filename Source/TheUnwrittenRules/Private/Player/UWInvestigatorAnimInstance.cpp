@@ -1,40 +1,16 @@
 #include "Player/UWInvestigatorAnimInstance.h"
 
 #include "Animation/AnimSequence.h"
-#include "Animation/BlendSpace.h"
 #include "Components/SkeletalMeshComponent.h"
-#include "GameFramework/CharacterMovementComponent.h"
-#include "Misc/PackageName.h"
 #include "RootMotionModifier_SkewWarp.h"
 #include "Player/UWInvestigatorCharacter.h"
 
-// 检查移动动画资源和混合空间采样是否齐全。
+// 检查翻越动画和运动曲线是否齐全。
 bool UUWInvestigatorMotionSet::IsComplete() const
 {
-	if (!Vault || !Vault->GetSkeleton() || Vault->GetPlayLength() <= 0.f)
-	{
-		return false;
-	}
-
-	// 检查混合空间是否包含所有预期采样。
-	auto HasAllSamples = [this](const UBlendSpace* Space, int32 Rows)
-	{
-		if (!Space || Space->GetSkeleton() != Vault->GetSkeleton() || Space->GetBlendSamples().Num() < Rows * 9)
-		{
-			return false;
-		}
-		for (const FBlendSample& Sample : Space->GetBlendSamples())
-		{
-			if (!Sample.Animation || Sample.Animation->GetSkeleton() != Vault->GetSkeleton())
-			{
-				return false;
-			}
-		}
-		return true;
-	};
-	return HasAllSamples(Standing, 3) && HasAllSamples(Crouching, 2)
-		&& (ReferenceGrip.IsZero() || (VaultRoot.GetRichCurveConst(0)->GetNumKeys() >= 2
-			&& VaultHead.GetRichCurveConst(2)->GetNumKeys() >= 2 && VaultWarp.GetRichCurveConst(0)->GetNumKeys() >= 2));
+	return Vault && Vault->GetSkeleton() && Vault->GetPlayLength() > 0.f && !ReferenceGrip.IsZero()
+		&& VaultRoot.GetRichCurveConst(0)->GetNumKeys() >= 2 && VaultHead.GetRichCurveConst(2)->GetNumKeys() >= 2
+		&& VaultWarp.GetRichCurveConst(0)->GetNumKeys() >= 2;
 }
 
 // 按翻越进度采样动作曲线。
@@ -94,18 +70,13 @@ void UUWInvestigatorAnimInstance::NativeInitializeAnimation()
 	SetRootMotionMode(ERootMotionMode::IgnoreRootMotion);
 	InitializeMatching();
 
-	ActiveMotion = DefaultMotion;
-	// A fresh checkout may have no local Fab content. Never retry package loads on tick.
-	if (!PreferredMotion.IsNull() && FPackageName::DoesPackageExist(PreferredMotion.ToSoftObjectPath().GetLongPackageName()))
+	ActiveMotion = PreferredMotion.LoadSynchronous();
+	if (!ActiveMotion || !ActiveMotion->IsComplete())
 	{
-		UUWInvestigatorMotionSet* Local = PreferredMotion.LoadSynchronous();
-		if (Local && Local->IsComplete())
-		{
-			ActiveMotion = Local;
-		}
+		UE_LOG(LogTemp, Error, TEXT("%s: missing or incomplete Motion Set '%s'. Check LocalGASP and vault curves."),
+			*GetPathName(), *PreferredMotion.ToString());
+		ActiveMotion = nullptr;
 	}
-	StandingSpace = ActiveMotion ? ActiveMotion->Standing.Get() : nullptr;
-	CrouchingSpace = ActiveMotion ? ActiveMotion->Crouching.Get() : nullptr;
 	VaultSequence = ActiveMotion ? ActiveMotion->Vault.Get() : nullptr;
 }
 
@@ -119,52 +90,11 @@ void UUWInvestigatorAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		return;
 	}
 
-	const bool bWasMatching = bMatchingActive;
 	UpdateMatching(*Player, DeltaSeconds);
-	if (!bMatchingActive)
-	{
-		UpdateFallbackLocomotion(*Player, DeltaSeconds, bWasMatching);
-	}
 
 	// 全身和第一人称动画都需要这两个权重。
 	CrouchAlpha = Player->GetCrouchAlpha();
 	UpdateVaultAnimation(*Player, DeltaSeconds);
-}
-
-// 仅在备用动画生效时计算方向、步态和播放速率。
-void UUWInvestigatorAnimInstance::UpdateFallbackLocomotion(const AUWInvestigatorCharacter& Player,
-	float DeltaSeconds, bool bResume)
-{
-	const FVector LocalVelocity = Player.GetActorQuat().UnrotateVector(Player.GetVelocity());
-	const float Speed = LocalVelocity.Size2D();
-	if (Speed > 2.f)
-	{
-		// Preserve the last direction at rest. Both ends of the angle axis sample the same backward clip.
-		const float Target = FMath::RadiansToDegrees(FMath::Atan2(LocalVelocity.Y, LocalVelocity.X));
-		DirectionDegrees = bResume || GroundGait < 0.08f ? Target
-			: FRotator::NormalizeAxis(FMath::FixedTurn(DirectionDegrees, Target, 1080.f * DeltaSeconds));
-	}
-	const float CrouchSpeed = FMath::Max(1.f, Player.GetCharacterMovement()->MaxWalkSpeedCrouched);
-	const float GroundTarget = Player.GetGait(Speed);
-	const float CrouchTarget = FMath::Min(1.f, Speed / CrouchSpeed);
-	// 从运动匹配切回时直接对齐当前速度，后续帧恢复平滑插值。
-	GroundGait = bResume ? GroundTarget : FMath::FInterpConstantTo(GroundGait, GroundTarget, DeltaSeconds, 10.f);
-	CrouchGait = bResume ? CrouchTarget : FMath::FInterpConstantTo(CrouchGait, CrouchTarget, DeltaSeconds, 9.f);
-	if (ActiveMotion)
-	{
-		// Rate follows the speed of the selected stride, including changes to BP_Investigator.
-		const float WalkWeight = FMath::Min(GroundGait, 1.f);
-		const float StandingSpeed = FMath::Lerp(ActiveMotion->ReferenceWalkSpeed, ActiveMotion->ReferenceSprintSpeed,
-			FMath::Max(GroundGait - 1.f, 0.f));
-		// 根据实际移动速度和参考速度计算步幅播放倍率。
-		auto StrideRate = [Speed](float Weight, float Reference)
-		{
-			const float Ratio = Speed / FMath::Max(1.f, Weight * Reference);
-			return FMath::Lerp(1.f, FMath::Clamp(Ratio, 0.45f, 1.8f), Weight);
-		};
-		StandingPlayRate = StrideRate(WalkWeight, StandingSpeed);
-		CrouchPlayRate = StrideRate(CrouchGait, ActiveMotion->ReferenceCrouchSpeed);
-	}
 }
 
 // 使用翻越组件的进度更新动作时间和混合权重。

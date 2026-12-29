@@ -8,6 +8,16 @@ UUWInvestigatorMovementAbility::UUWInvestigatorMovementAbility()
 	bRetriggerInstancedAbility = false;
 }
 
+// 松开按键时结束按住型动作。
+void UUWInvestigatorMovementAbility::InputReleased(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
+	FGameplayAbilityActivationInfo ActivationInfo)
+{
+	if (bEndOnInputRelease && IsActive())
+	{
+		EndAbility(Handle, ActorInfo, ActivationInfo, false, false);
+	}
+}
+
 // 提交能力并请求具体动作，启动失败时立即结束。
 void UUWInvestigatorMovementAbility::ActivateAbility(FGameplayAbilitySpecHandle Handle,
 	const FGameplayAbilityActorInfo* ActorInfo, FGameplayAbilityActivationInfo ActivationInfo,

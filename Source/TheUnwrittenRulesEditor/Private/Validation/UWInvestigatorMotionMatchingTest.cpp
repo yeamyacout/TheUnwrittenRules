@@ -32,8 +32,8 @@ bool FUWInvestigatorMotionMatchingTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	const auto* Defaults = Cast<UUWInvestigatorAnimInstance>(AnimClass->GetDefaultObject());
-	if (!Defaults || !TestTrue(TEXT("Motion Matching is configured"), Defaults->bEnableMotionMatching
-		&& !Defaults->MotionChooser.IsNull() && Defaults->DefaultMotion && Defaults->DefaultMotion->IsComplete()))
+	if (!Defaults || !TestTrue(TEXT("Motion Matching is configured"), !Defaults->MotionChooser.IsNull()
+		&& !Defaults->PreferredMotion.IsNull()))
 	{
 		return false;
 	}
@@ -70,11 +70,6 @@ bool FUWInvestigatorMotionMatchingTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Both foot targets inherit the moving feet"), Targets.Contains(TEXT("ik_foot_l"))
 		&& Targets.Contains(TEXT("ik_foot_r")));
 
-	if (!FPackageName::DoesPackageExist(Defaults->MotionChooser.ToSoftObjectPath().GetLongPackageName()))
-	{
-		AddInfo(TEXT("Using the self-contained template because local GASP data is absent."));
-		return true;
-	}
 	const UChooserTable* Table = Defaults->MotionChooser.LoadSynchronous();
 	if (!TestNotNull(TEXT("Motion Chooser loads without the source sample mounted"), Table))
 	{

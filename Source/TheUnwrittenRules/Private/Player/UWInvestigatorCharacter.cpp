@@ -10,10 +10,8 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameplayTags/UWGameplayTags.h"
-#include "Player/Abilities/Movement/UWGA_Sprint.h"
-#include "Player/Abilities/Movement/UWGA_Crouch.h"
-#include "Player/Abilities/Movement/UWGA_Vault.h"
 #include "Player/Attributes/UWInvestigatorAttributeSet.h"
+#include "Player/UWInvestigatorFootsteps.h"
 #include "Player/UWVaultComponent.h"
 
 // 配置调查员的移动、第一人称镜头和全身网格。
@@ -22,10 +20,8 @@ AUWInvestigatorCharacter::AUWInvestigatorCharacter()
 	PrimaryActorTick.bCanEverTick = true;
 	Abilities = CreateDefaultSubobject<UAbilitySystemComponent>(TEXT("AbilitySystem"));
 	Attributes = CreateDefaultSubobject<UUWInvestigatorAttributeSet>(TEXT("InvestigatorAttributes"));
-	SprintAbility = UUWGA_Sprint::StaticClass();
-	CrouchAbility = UUWGA_Crouch::StaticClass();
-	VaultAbility = UUWGA_Vault::StaticClass();
 	VaultComponent = CreateDefaultSubobject<UUWVaultComponent>(TEXT("VaultComponent"));
+	Footsteps = CreateDefaultSubobject<UUWInvestigatorFootsteps>(TEXT("Footsteps"));
 	GetCapsuleComponent()->InitCapsuleSize(34.f, 90.f);
 	BaseEyeHeight = 78.f;
 	bUseControllerRotationYaw = true;
@@ -34,7 +30,6 @@ AUWInvestigatorCharacter::AUWInvestigatorCharacter()
 	Movement->bOrientRotationToMovement = false;
 	Movement->GetNavAgentPropertiesRef().bCanCrouch = true;
 	Movement->SetCrouchedHalfHeight(54.f);
-	Movement->MaxWalkSpeedCrouched = 115.f;
 	Movement->MaxStepHeight = 35.f;
 
 	// The mesh and the two AnimBP classes are assigned by BP_Investigator.
@@ -84,7 +79,6 @@ void AUWInvestigatorCharacter::MarkConsumed()
 	bConsumed = true;
 	DisableInput(Cast<APlayerController>(GetController()));
 	ConsumeMovementInputVector();
-	bSprintHeld = false;
 	Abilities->AddLooseGameplayTag(UWGameplayTags::State::Investigator::Dead);
 	Abilities->CancelAllAbilities();
 	// A vault advances in character Tick, independently of the movement component.
@@ -97,10 +91,17 @@ void AUWInvestigatorCharacter::MarkConsumed()
 // 失去控制时重置调查员的操作状态。
 void AUWInvestigatorCharacter::UnPossessed()
 {
-	bSprintHeld = false;
-	FUWGrantedHandles::CancelIfActive(*Abilities, SprintHandle);
-	FUWGrantedHandles::CancelIfActive(*Abilities, CrouchHandle);
-	FUWGrantedHandles::CancelIfActive(*Abilities, VaultHandle);
+	{
+		FScopedAbilityListLock Lock(*Abilities);
+		for (FGameplayAbilitySpec& Spec : Abilities->GetActivatableAbilities())
+		{
+			if (Spec.GetDynamicSpecSourceTags().HasTag(UWGameplayTags::Input::Root))
+			{
+				Spec.InputPressed = false;
+				FUWGrantedHandles::CancelIfActive(*Abilities, Spec.Handle);
+			}
+		}
+	}
 	Super::UnPossessed();
 }
 
@@ -188,17 +189,6 @@ void AUWInvestigatorCharacter::UpdateStance(float DeltaSeconds)
 		}
 	}
 	StanceRoot->SetRelativeLocation(Offset);
-}
-
-// 按当前速度属性归一化备用动画的站立步态。
-float AUWInvestigatorCharacter::GetGait(float Speed) const
-{
-	const float Walk = FMath::Max(1.f, Attributes->GetWalkSpeed());
-	if (Speed <= Walk)
-	{
-		return Speed / Walk;
-	}
-	return 1.f + FMath::Clamp((Speed - Walk) / FMath::Max(1.f, Attributes->GetSprintSpeed() - Walk), 0.f, 1.f);
 }
 
 // 返回翻越组件的运行状态。

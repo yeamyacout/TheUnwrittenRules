@@ -14,8 +14,20 @@
 | 游戏模式和玩家控制器 | `Core/Framework/BP_UWGameMode`、`Core/Framework/BP_UWPlayerController` |
 | 输入动作和按键映射 | `Core/Input/Actions`、`Core/Input/Contexts/IMC_Exploration` |
 | 街区地图 | `Maps/FirstDistrict/L_LampStreet` |
+| 调查员的初始属性、能力和效果 | `Player/Data/DA_Investigator` |
+| 调查员能力蓝图 | `Player/Abilities/GA_Sprint`、`GA_Crouch`、`GA_Vault` |
 | 调查员和动画蓝图 | `Player/Blueprints/BP_Investigator`、`Player/Animations/ABP_Investigator`、`Player/Animations/ABP_InvestigatorView` |
 | 街区共用材质 | `Shared/Materials/Masters/M_LampStreetBlockout` |
+
+## 调查员配置
+
+在 `Player/Blueprints/BP_Investigator` 的 Class Defaults 中选择 **Investigator Definition**。每次生成角色时用所选数据资产初始化体力和速度，授予 Initial Abilities 并应用 Initial Effects。勾选 Activate On Spawn 的能力在角色进入游戏并被接管后尝试激活一次。换调查员时可以在生成前指定另一份资产。
+
+- 在 `DA_Investigator` 的 **Stamina** 分组中，`Stamina Consumption Rate` 和 `Stamina Recovery Rate` 分别设置冲刺每秒消耗和自然恢复每秒回复的体力点数。两项独立于最大体力，设为 0 可停用对应行为。`Recovery Delay` 仍以秒为单位。
+- 在 `Core/Framework/BP_UWPlayerController` 的 **Ability Inputs** 中将布尔型 IA 映射为唯一的 `Input.*` 标签。移动、视角仍使用独立的二维动作。
+- 在 `DA_Investigator` 的 **Initial Abilities** 中选择 GA，填写对应的 Input Tag 和等级。输入标签精确匹配，常驻能力可以留空。冲刺、蹲伏和翻越依次使用 `Input.Sprint`、`Input.Crouch` 和 `Input.Vault`。
+- 新增按键能力时，在 `IMC_Exploration` 为 IA 配置按键，然后更新上述两处列表。移动能力蓝图的 **End On Input Release** 控制松键是否结束动作。翻越由组件通知结束。
+- 数据资产类型在 `Player/Data/UWInvestigatorDefinition`，能力行在 `Player/Abilities/UWInvestigatorAbilityGrant.h`，通用能力授予与回收在 `GAS/Types/UWGrantedHandles`。
 
 ## 新增资源的归类建议
 

@@ -6,9 +6,7 @@
 // 配置吞噬能力的实例策略和防止重复激活的标签。
 UUWFeedingLampAbility::UUWFeedingLampAbility()
 {
-	InstancingPolicy = EGameplayAbilityInstancingPolicy::InstancedPerActor;
 	bRetriggerInstancedAbility = false;
-	NetExecutionPolicy = EGameplayAbilityNetExecutionPolicy::ServerOnly;
 	SetAssetTags(FGameplayTagContainer(UWGameplayTags::Ability::Anomaly::FeedingLamp));
 	ActivationOwnedTags.AddTag(UWGameplayTags::State::Anomaly::FeedingLamp::Active);
 	ActivationBlockedTags.AddTag(UWGameplayTags::State::Anomaly::FeedingLamp::Active);
@@ -28,4 +26,19 @@ bool UUWFeedingLampAbility::CanActivateAbility(const FGameplayAbilitySpecHandle 
 UUWFeedingLamp* UUWFeedingLampAbility::GetLamp() const
 {
 	return UUWFeedingLamp::FindLamp(GetAvatarActorFromActorInfo());
+}
+
+// 每轮只裁决一次，路灯被反杀后不再启动复亮计时。
+bool UUWFeedingLampAbility::ResolveLightPool(const TArray<AActor*>& Targets, int32 ExpectedCycle,
+	EUWAnomalyConflictResult& Result)
+{
+	Result = EUWAnomalyConflictResult::Invalid;
+	auto* Lamp = GetLamp();
+	if (!IsActive() || !IsValid(Lamp) || !Lamp->ClaimBlackout(ExpectedCycle))
+	{
+		return false;
+	}
+	TArray<AActor*> KilledTargets;
+	Result = ExecuteAnomalyKill(Targets, KilledTargets);
+	return IsActive() && IsValid(Lamp) && Lamp->Phase == EUWLampPhase::Blackout && Lamp->CycleNumber == ExpectedCycle;
 }

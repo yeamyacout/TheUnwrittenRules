@@ -2,7 +2,7 @@
 
 ## 在关卡里检查
 
-用 UE 5.8 打开 `/Game/TheUnwrittenRules/Maps/FirstDistrict/L_LampStreet`，从默认出生点开始游戏。输入、移动速度和体力参数仍在 `BP_Investigator`。没有新增按键。
+用 UE 5.8 打开 `/Game/TheUnwrittenRules/Maps/FirstDistrict/L_LampStreet`，从默认出生点开始游戏。输入由 `BP_UWPlayerController` 处理，移动速度、体力与声音在 `Player/Data/DA_Investigator` 配置。
 
 | 操作 | 观察点 |
 | --- | --- |
@@ -13,6 +13,22 @@
 | 站立或蹲伏时原地转动视角 | 双脚跟随朝向调整，镜头不绑定头骨旋转 |
 | 面向出生点左前方的低栏，在一步内按空格 | 双手撑栏，过栏后可接走或跑。空地、高墙、支撑不足或落点被挡时不能起跨 |
 
+## 脚步和声音
+
+低头向前走两秒，切换到冲刺，再松开移动键。每次落脚应只有一声，普通走步轻于冲刺。碰到墙停止移动后不应持续响。分别在 30、60、120 帧观察。用 `TheUnwrittenRules.Player.MovementNoise` 检查动画落脚、实际传播的间隔、停步以及巡夜人从警告转为追猎的过程。声卡、蓝牙和设备缓冲引入的延迟仍需实际试听。
+
+`BP_Investigator` 上的 `Footsteps` 在世界网格完成动画求值时检查同一侧脚踝和前脚掌。第一人称网格复用姿势，不重复播放。只有脚真正落下才消费抬脚标记。发给 AI 的位置投影到地面，音效和噪声事件在同一次落脚触发。
+
+| DA_Investigator 设置 | 本地音量 | AI 响度 | 传播上限 |
+| --- | ---: | ---: | ---: |
+| Walk Sound | 0.40 | 0.20 | 6 米 |
+| Sprint Sound | 0.76 | 0.80 | 32 米 |
+
+每组 6 个片段，连续两步避开同一录音。资产在 `Player/Audio`，使用 48 kHz 单声道 PCM 并设为 Force Inline。原始剪辑位于 `ArtSource/Audio`。每组都可以在数据资产中替换。初始版本的两组实录经单步切分、均衡、动态调整、轻微早期反射和起音裁切。冲刺另叠加鞋底摩擦细节。
+
+- 石路步行取自 [Fission9 的 Hiking Boot Footsteps on Stone](https://freesound.org/people/Fission9/sounds/521590/)，[CC0](https://creativecommons.org/publicdomain/zero/1.0/)。
+- 靴子跑步取自 [sturmankin 的 concrete_17c_boots_run.wav](https://freesound.org/people/sturmankin/sounds/272301/)，[CC0](https://creativecommons.org/publicdomain/zero/1.0/)。
+
 ## 动画蓝图和调试
 
 下列路径从内容浏览器的 `Content/TheUnwrittenRules` 开始。
@@ -20,7 +36,7 @@
 - `Player/Blueprints/BP_Investigator` 的 Mesh 使用 Manny 和 `Player/Animations/ABP_Investigator`。CharacterMovement 负责行走、蹲伏和重力。冲刺请求与体力判断共用一套条件。
 - FirstPersonMesh 的 `ABP_InvestigatorView` 通过 Copy Pose From Mesh 跟随世界身体，再应用第一人称模板的 Control Rig。蹲伏与翻越时会减弱站姿修正。只有本机视图隐藏头部。
 - 在 PIE 期间打开 `ABP_Investigator`，将调试对象选为当前人物的动画实例。看 `Matching Active`、`Motion Query`、`Search Database` 和 `Matched Pose`。展开最后一项可读到引擎实际选择的动画、时间、播放速率、搜索代价和数据库。翻越完全覆盖下肢时，匹配结果暂时清空。
-- 类默认值中的 `Investigator / Motion Matching` 可切换匹配、替换 Chooser，调整预测、转身和变向角度、落地速度阈值与走跑、蹲行的播放速率范围。展开 `Transition Windows` 可以按秒调整每类过渡的选库时长。修改移动速度仍使用人物蓝图的参数。
+- 类默认值中的 `Investigator / Motion Matching` 可替换 Chooser，调整预测、转身和变向角度、落地速度阈值与走跑、蹲行的播放速率范围。展开 `Transition Windows` 可以按秒调整每类过渡的选库时长。移动速度在 `Player/Data/DA_Investigator` 的 Movement 分组中调整。
 - 本地表 `Player/Animations/LocalGASP/MotionMatching/CHT_Investigator` 用步态、动作阶段、是否蹲伏筛选候选库。可从结果列打开对应的 Pose Search Database。具体从哪一帧开始播放由 Motion Matching 节点决定。
 
 ## 数据流
@@ -29,7 +45,7 @@
 2. 根据调查员现有的动作选用 GASP Dense 数据。站立、蹲伏有各自的待机、转身、起步、循环、变向和停步。现有冲刺速度 470 厘米/秒对应样例的 Run。下落、轻重落地和翻越后移动另有分库。空格仍用于翻越。
 3. Motion Matching 在候选库内比较轨迹和骨盆、双脚等历史姿势，用 Blend Stack 过渡。Offset Root Bone 缓冲转身，Foot Placement 和 Leg IK 校正双脚。根轨迹进入索引，播放时锁定到参考姿势，避免角色重复位移。
 4. 翻越沿碰撞检测过的路径推进。已有的手部支撑和视点曲线保持生效，离手后使用 Motion Warping 的 Skew Warp 将身体弧线对准实际落点。可在人物蓝图中调节 Vault Look Down。
-5. 缺少本地表、手动关闭匹配或编辑器仍在准备索引时，走原来的八向 Blend Space 路径。`Preferred Motion` 指向本机动作集，缺少它时用 `Default Motion` 的工程模板。没有本地样例也可以离线游玩。
+5. `Motion Set` 和 `Motion Chooser` 分别指定本机翻越数据和运动匹配选择表。步行、冲刺和蹲伏只走 Motion Matching。缺少资产时请查看输出日志并补齐本机数据，索引生成期间等待完成。缺少翻越曲线时禁用翻越。
 
 ## 在本机生成 GASP 数据
 
@@ -47,4 +63,4 @@ $sample = "D:\UE_project\GameAnimationSample"
 
 ## 自动检查
 
-在编辑器的自动化测试中运行 `TheUnwrittenRules.Player.Animation` 和 `TheUnwrittenRules.Player.MotionMatching`。前者检查身体、视图、模板动作和过栏曲线。后者检查匹配节点、姿势历史、左右脚目标和 IK。安装本地数据后还会检查 Chooser 结果、索引覆盖、特征数值、根骨锁定和前向循环的索引速度。
+在编辑器的自动化测试中运行 `TheUnwrittenRules.Player.Animation` 和 `TheUnwrittenRules.Player.MotionMatching`。前者检查身体、视图、本机动作集和过栏曲线。后者检查匹配节点、姿势历史、左右脚目标和 IK。运行前需要安装本地数据，还会检查 Chooser 结果、索引覆盖、特征数值、根骨锁定和前向循环的索引速度。

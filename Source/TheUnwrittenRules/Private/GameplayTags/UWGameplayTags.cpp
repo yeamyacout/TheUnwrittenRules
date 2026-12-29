@@ -14,9 +14,53 @@ namespace UWGameplayTags
 		UE_DEFINE_GAMEPLAY_TAG(FeedingLamp, "Ability.Anomaly.FeedingLamp");
 	}
 
+	namespace State::Anomaly
+	{
+		UE_DEFINE_GAMEPLAY_TAG(Dead, "State.Anomaly.Dead");
+	}
+
 	namespace State::Anomaly::FeedingLamp
 	{
 		UE_DEFINE_GAMEPLAY_TAG(Active, "State.Anomaly.FeedingLamp.Active");
+	}
+
+	namespace Noise::Movement
+	{
+		UE_DEFINE_GAMEPLAY_TAG(Walk, "Noise.Movement.Walk");
+		UE_DEFINE_GAMEPLAY_TAG(Sprint, "Noise.Movement.Sprint");
+		UE_DEFINE_GAMEPLAY_TAG(Crouch, "Noise.Movement.Crouch");
+		UE_DEFINE_GAMEPLAY_TAG(Vault, "Noise.Movement.Vault");
+		UE_DEFINE_GAMEPLAY_TAG(Landing, "Noise.Movement.Landing");
+	}
+
+	namespace Noise::Anomaly
+	{
+		UE_DEFINE_GAMEPLAY_TAG(Baton, "Noise.Anomaly.Baton");
+	}
+
+	namespace Ability::Anomaly::Watchman
+	{
+		UE_DEFINE_GAMEPLAY_TAG(Warn, "Ability.Anomaly.Watchman.Warn");
+		UE_DEFINE_GAMEPLAY_TAG(Execute, "Ability.Anomaly.Watchman.Execute");
+	}
+
+	namespace State::Anomaly::Watchman
+	{
+		UE_DEFINE_GAMEPLAY_TAG(Warning, "State.Anomaly.Watchman.Warning");
+		UE_DEFINE_GAMEPLAY_TAG(Executing, "State.Anomaly.Watchman.Executing");
+	}
+
+	namespace Event::Watchman
+	{
+		UE_DEFINE_GAMEPLAY_TAG(BatonImpact, "Event.Watchman.BatonImpact");
+	}
+
+	namespace Input
+	{
+		UE_DEFINE_GAMEPLAY_TAG(Root, "Input");
+		UE_DEFINE_GAMEPLAY_TAG(Sprint, "Input.Sprint");
+		UE_DEFINE_GAMEPLAY_TAG(Crouch, "Input.Crouch");
+		UE_DEFINE_GAMEPLAY_TAG(Vault, "Input.Vault");
 	}
 
 	namespace Ability::Investigator

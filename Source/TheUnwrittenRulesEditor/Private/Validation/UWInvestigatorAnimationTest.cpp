@@ -3,7 +3,6 @@
 #include "Engine/SkeletalMesh.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Misc/AutomationTest.h"
-#include "Misc/PackageName.h"
 #include "Player/UWInvestigatorAnimInstance.h"
 #include "Player/UWInvestigatorCharacter.h"
 
@@ -39,32 +38,27 @@ bool FUWInvestigatorAnimationTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	TestTrue(TEXT("Template animation set is self-contained"), Defaults->DefaultMotion && Defaults->DefaultMotion->IsComplete());
-	TestFalse(TEXT("Preferred animation path is assigned"), Defaults->PreferredMotion.IsNull());
-	if (FPackageName::DoesPackageExist(Defaults->PreferredMotion.ToSoftObjectPath().GetLongPackageName()))
+	const auto* Set = Defaults->PreferredMotion.LoadSynchronous();
+	if (!TestTrue(TEXT("Local animations are complete"), Set && Set->IsComplete()))
 	{
-		const auto* Set = Defaults->PreferredMotion.LoadSynchronous();
-		if (!TestTrue(TEXT("Local animations are complete"), Set && Set->IsComplete()))
+		return false;
+	}
+	const FVector Grip(80, 0, 65);
+	const FVector Landing(159, 0, 0);
+	FVector Root, Eye;
+	for (int32 Frame = 0; Frame <= 60; ++Frame)
+	{
+		if (!Set->SampleVault(Frame / 60.f, Grip, Landing, Root, Eye) || Root.ContainsNaN() || Eye.ContainsNaN())
 		{
+			AddError(TEXT("Invalid local trajectory"));
 			return false;
 		}
-		const FVector Grip(80, 0, 65);
-		const FVector Landing(159, 0, 0);
-		FVector Root, Eye;
-		for (int32 Frame = 0; Frame <= 60; ++Frame)
+		if (Frame == 0)
 		{
-			if (!Set->SampleVault(Frame / 60.f, Grip, Landing, Root, Eye) || Root.ContainsNaN() || Eye.ContainsNaN())
-			{
-				AddError(TEXT("Invalid local trajectory"));
-				return false;
-			}
-			if (Frame == 0)
-			{
-				TestTrue(TEXT("Starts at takeoff"), Root.IsNearlyZero() && Eye.IsNearlyZero());
-			}
+			TestTrue(TEXT("Starts at takeoff"), Root.IsNearlyZero() && Eye.IsNearlyZero());
 		}
-		TestTrue(TEXT("Returns to the capsule"), Root.Equals(Landing, 0.1) && Eye.Equals(Landing, 0.1));
 	}
+	TestTrue(TEXT("Returns to the capsule"), Root.Equals(Landing, 0.1) && Eye.Equals(Landing, 0.1));
 	return true;
 }
 

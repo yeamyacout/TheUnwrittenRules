@@ -42,10 +42,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Motion|Stride", meta=(ClampMin="1", Units="cm/s"))
 	float ReferenceCrouchSpeed = 115.f;
 
-	// 检查移动动画资源和混合空间采样是否齐全。
+	// 检查翻越动画和运动曲线是否齐全。
 	bool IsComplete() const;
 
-	// Normalized clip time. Empty curves keep the authored in-place pose on the capsule.
+	// Normalized clip time for the required vault trajectory.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Motion|Vault")
 	FRuntimeVectorCurve VaultRoot;
 
@@ -81,9 +81,6 @@ public:
 	// 在编辑器中读取实际匹配结果，供动画蓝图调试。
 	virtual void NativePostEvaluateAnimation() override;
 #endif
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Motion Matching")
-	bool bEnableMotionMatching = true;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Motion Matching")
 	TSoftObjectPtr<UChooserTable> MotionChooser;
@@ -139,39 +136,15 @@ public:
 	FPoseSearchBlueprintResult MatchedPose;
 #endif
 
-	// Assign the template set and the optional, locally licensed set in ABP_Investigator.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Animation")
-	TObjectPtr<UUWInvestigatorMotionSet> DefaultMotion;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Animation")
+	// 保留已保存的资产路径，蓝图只选择一个动作集。
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Animation", meta=(DisplayName="Motion Set"))
 	TSoftObjectPtr<UUWInvestigatorMotionSet> PreferredMotion;
 
 	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Animation")
 	TObjectPtr<UUWInvestigatorMotionSet> ActiveMotion;
 
 	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Animation")
-	TObjectPtr<UBlendSpace> StandingSpace;
-
-	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Animation")
-	TObjectPtr<UBlendSpace> CrouchingSpace;
-
-	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Animation")
 	TObjectPtr<UAnimSequence> VaultSequence;
-
-	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Animation")
-	float DirectionDegrees = 0.f;
-
-	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Animation")
-	float GroundGait = 0.f;
-
-	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Animation")
-	float CrouchGait = 0.f;
-
-	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Animation")
-	float StandingPlayRate = 1.f;
-
-	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Animation")
-	float CrouchPlayRate = 1.f;
 
 	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Animation")
 	float CrouchAlpha = 0.f;
@@ -183,8 +156,6 @@ public:
 	float VaultSeconds = 0.f;
 
 private:
-	// 仅在备用动画生效时计算方向、步态和播放速率。
-	void UpdateFallbackLocomotion(const AUWInvestigatorCharacter& Player, float DeltaSeconds, bool bResume);
 	// 使用翻越组件的进度更新动作时间和混合权重。
 	void UpdateVaultAnimation(const AUWInvestigatorCharacter& Player, float DeltaSeconds);
 	// 初始化运动匹配节点和数据库选择表。
@@ -210,6 +181,7 @@ private:
 	float FallSpeed = 0.f;
 	float ExitWindow = 0.f;
 	bool bWasVaulting = false;
+	bool bReportedSearchFailure = false;
 };
 
 /** Attenuates the template's standing spine correction for already folded poses. */

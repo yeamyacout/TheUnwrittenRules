@@ -9,6 +9,7 @@
 // 翻越期间持有状态标签，阻止其他移动能力抢占。
 UUWGA_Vault::UUWGA_Vault()
 {
+	bEndOnInputRelease = false;
 	SetAssetTags(FGameplayTagContainer(UWGameplayTags::Ability::Investigator::Vault));
 	ActivationOwnedTags.AddTag(UWGameplayTags::State::Investigator::Vaulting);
 	ActivationBlockedTags.AddTag(UWGameplayTags::State::Investigator::Crouching);
