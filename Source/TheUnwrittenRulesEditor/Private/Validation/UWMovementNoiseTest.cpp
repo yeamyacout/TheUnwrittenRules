@@ -1,6 +1,9 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "../InvestigatorPoseSearch.h"
+#include "ActiveSound.h"
+#include "AudioDevice.h"
+#include "Sound/SoundBase.h"
 #include "Anomalies/Base/UWAnomalyCharacter.h"
 #include "Anomalies/Watchman/Components/UWWatchmanComponent.h"
 #include "AssetCompilingManager.h"
@@ -18,12 +21,13 @@
 #include "Player/Data/UWInvestigatorDefinition.h"
 #include "Player/UWInvestigatorAnimInstance.h"
 #include "Player/UWInvestigatorCharacter.h"
+#include "Player/UWInvestigatorFootsteps.h"
 #include "Tests/AutomationCommon.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FUWMovementNoiseTest, "TheUnwrittenRules.Player.MovementNoise",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-// 在无声临时世界里检验听觉半径和世界网格的脚步、翻越、落地事件。
+// 在临时世界检验通知、听觉、第一人称落脚、翻越和重落地事件。
 bool FUWMovementNoiseTest::RunTest(const FString& Parameters)
 {
 	namespace Noise = UWGameplayTags::Noise::Movement;
@@ -108,15 +112,60 @@ bool FUWMovementNoiseTest::RunTest(const FString& Parameters)
 	TArray<double> StepTimes;
 	TArray<FVector, TInlineAllocator<8>> ViewFeet;
 	double MinFoot = 0., MaxFoot = 0.;
+	// 在离线音频设备上核对真实播放请求与第一人称同侧脚接触的帧。
+	const bool bAudioTest = FParse::Param(FCommandLine::Get(), TEXT("DeterministicAudio"));
+	FAudioDevice* Device = World->GetAudioDeviceRaw();
+	if (bAudioTest && (!Device || !Device->IsNonRealtime() || !IsInAudioThread()))
+	{
+		AddError(TEXT("An offline mixer on the game thread is required for the audio timing check"));
+		return false;
+	}
+	if (bAudioTest)
+	{
+		World->bAllowAudioPlayback = true;
+	}
+	TSet<uint32> Played;
+	FVector Direction = FVector::ForwardVector;
 	auto Advance = [&](int32 Frames, bool bMove = false, int32 FPS = 60)
 	{
 		for (int32 Frame = 0; Frame < Frames; ++Frame)
 		{
 			if (bMove)
 			{
-				Player->AddMovementInput(FVector::ForwardVector, 1.f, true);
+				Player->AddMovementInput(Direction, 1.f, true);
 			}
 			Test.TickTestWorld(1.f / FPS);
+			if (bAudioTest)
+			{
+				for (const FActiveSound* Active : Device->GetActiveSounds())
+				{
+					if (Played.Contains(Active->GetPlayOrder()) || !Active->GetSound())
+					{
+						continue;
+					}
+					const auto* Data = Player->InvestigatorDefinition.Get();
+					if (!Data->WalkSound.Sounds.Contains(Active->GetSound()) && !Data->SprintSound.Sounds.Contains(Active->GetSound()))
+					{
+						continue;
+					}
+					Played.Add(Active->GetPlayOrder());
+					bool bContact = false;
+					for (const auto& Ref : Anim->NotifyQueue.AnimNotifies)
+					{
+						const auto* Event = Ref.GetNotify();
+						const auto* Step = Event ? Cast<UUWAnimNotify_InvestigatorFootstep>(Event->Notify.Get()) : nullptr;
+						if (Step)
+						{
+							const double Toe = View->GetSocketLocation(Step->bRightFoot ? TEXT("ball_r") : TEXT("ball_l")).Z;
+							const double Ankle = View->GetSocketLocation(Step->bRightFoot ? TEXT("foot_r") : TEXT("foot_l")).Z;
+							bContact |= Toe < 12. && Ankle < 14.;
+							UE_LOG(LogTemp, Verbose, TEXT("STEP_AUDIO %.5f %d %s %.2f %.2f"), World->GetTimeSeconds(), Step->bRightFoot, *Active->GetSound()->GetName(), Toe, Ankle);
+						}
+					}
+					TestTrue(TEXT("Audio playback begins on a notified, planted first-person foot"), bContact);
+				}
+			}
+
 			if (bMove)
 			{
 				// 听觉事件可能下一帧送达，保留当前帧和前一帧的脚踝及脚掌位置。
@@ -184,7 +233,7 @@ bool FUWMovementNoiseTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Walking sounds softer than sprinting"), Definition->WalkSound.Volume < Definition->SprintSound.Volume);
 	TestTrue(TEXT("Both gaits have varied recordings"), Definition->WalkSound.Sounds.Num() > 1 && Definition->SprintSound.Sounds.Num() > 1);
 
-	// 每种步态都使用实际角色、能力、动画和骨骼接地事件。
+	// 每种步态都使用实际角色、能力、动画和落脚通知。
 	auto CheckGait = [&](FGameplayTag Expected, FGameplayTag Button, double StartX, const FUWMovementSound& Sound)
 	{
 		Player->SetActorLocation(FVector(StartX, 0, 92));
@@ -295,6 +344,24 @@ bool FUWMovementNoiseTest::RunTest(const FString& Parameters)
 		}
 	}
 
+	// 从步行切入冲刺，再快速反向和急停，复现运动匹配中途换片。
+	Player->SetActorLocation(FVector(-250, 0, 92));
+	Advance(50);
+	Events.Reset();
+	StepTimes.Reset();
+	Advance(52, true);
+	Player->SetAbilityInput(UWGameplayTags::Input::Sprint, true);
+	Advance(48, true);
+	Direction = -FVector::ForwardVector;
+	Advance(60, true);
+	Player->SetAbilityInput(UWGameplayTags::Input::Sprint, false);
+	Advance(42, true);
+	Direction = FVector::ForwardVector;
+	Advance(48);
+	Events.Reset();
+	Advance(12);
+	TestTrue(TEXT("A quick stop silences both meshes"), Events.IsEmpty());
+
 	Player->SetActorLocation(FVector(0, 0, 92));
 	Advance(16);
 	Box(FVector(90, 0, 36), FVector(10, 180, 36));
@@ -314,6 +381,11 @@ bool FUWMovementNoiseTest::RunTest(const FString& Parameters)
 	Advance(90);
 	TestTrue(TEXT("Player landed on the floor"), Player->GetCharacterMovement()->IsMovingOnGround());
 	TestTrue(TEXT("High fall emits one impact"), Events.Num() == 1 && Events[0].Tag == Noise::Landing.GetTag().GetTagName());
+	if (bAudioTest)
+	{
+		AddInfo(FString::Printf(TEXT("Checked %d playbacks against visible foot contact"), Played.Num()));
+		TestTrue(TEXT("Offline mixer receives walking and sprinting"), Played.Num() >= 30);
+	}
 	Test.ForwardErrorMessages(this);
 	return !HasAnyErrors();
 }

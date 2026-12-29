@@ -12,13 +12,28 @@
 #include "Player/UWVaultComponent.h"
 #include "Sound/SoundBase.h"
 
-// 监听脚部骨骼、翻越完成和角色着地，无需额外 Tick。
+// 在动画时间轴上标明落地的左右脚。
+FString UUWAnimNotify_InvestigatorFootstep::GetNotifyName_Implementation() const
+{
+	return bRightFoot ? TEXT("Footstep R") : TEXT("Footstep L");
+}
+
+// 仅由调查员的世界网格转发落脚通知。
+void UUWAnimNotify_InvestigatorFootstep::Notify(USkeletalMeshComponent* Mesh, UAnimSequenceBase* Animation,
+	const FAnimNotifyEventReference& EventReference)
+{
+	auto* Player = Mesh ? Cast<AUWInvestigatorCharacter>(Mesh->GetOwner()) : nullptr;
+	if (Player && Mesh == Player->GetMesh() && Player->HasActorBegunPlay())
+	{
+		Player->FindComponentByClass<UUWInvestigatorFootsteps>()->OnFootstep(bRightFoot);
+	}
+}
+
+// 监听翻越完成和角色着地。
 void UUWInvestigatorFootsteps::BeginPlay()
 {
 	Super::BeginPlay();
 	auto* Player = GetOwner<AUWInvestigatorCharacter>();
-	PoseHandle = Player->GetMesh()->RegisterOnBoneTransformsFinalizedDelegate(
-		FOnBoneTransformsFinalizedMultiCast::FDelegate::CreateUObject(this, &ThisClass::OnPoseFinalized));
 	Player->LandedDelegate.AddUniqueDynamic(this, &ThisClass::OnLanded);
 	Player->FindComponentByClass<UUWVaultComponent>()->OnVaultEnded.AddUObject(this, &ThisClass::OnVaultEnded);
 }
@@ -28,7 +43,6 @@ void UUWInvestigatorFootsteps::EndPlay(const EEndPlayReason::Type Reason)
 {
 	if (auto* Player = GetOwner<AUWInvestigatorCharacter>())
 	{
-		Player->GetMesh()->UnregisterOnBoneTransformsFinalizedDelegate(PoseHandle);
 		Player->LandedDelegate.RemoveDynamic(this, &ThisClass::OnLanded);
 		if (auto* Vault = Player->FindComponentByClass<UUWVaultComponent>())
 		{
@@ -38,58 +52,35 @@ void UUWInvestigatorFootsteps::EndPlay(const EEndPlayReason::Type Reason)
 	Super::EndPlay(Reason);
 }
 
-// 动画与 IK 求值结束后判定本帧是否有脚掌着地。
-void UUWInvestigatorFootsteps::OnPoseFinalized()
+// 根据当前步态播放落脚声并上报落脚位置。
+void UUWInvestigatorFootsteps::OnFootstep(bool bRightFoot)
 {
 	auto* Player = GetOwner<AUWInvestigatorCharacter>();
 	const auto* Definition = Player->InvestigatorDefinition.Get();
-	if (!Definition || !Player->IsPlayerControlled() || Player->IsConsumed() || Player->IsVaulting()
-		|| !Player->GetCharacterMovement()->IsMovingOnGround() || Player->GetVelocity().SizeSquared2D() < FMath::Square(10.0))
+	const auto* Movement = Player->GetCharacterMovement();
+	if (!Definition || Player->IsVaulting() || !Movement->IsMovingOnGround()
+		|| Player->GetVelocity().SizeSquared2D() < FMath::Square(10.0) || GetWorld()->GetTimeSeconds() < NextStepTime)
 	{
-		bFootRaised[0] = bFootRaised[1] = false;
 		return;
 	}
 
-	static const FName Toes[] = {TEXT("ball_l"), TEXT("ball_r")};
-	static const FName Ankles[] = {TEXT("foot_l"), TEXT("foot_r")};
-	const auto* Mesh = Player->GetMesh();
-	const auto& Floor = Player->GetCharacterMovement()->CurrentFloor.HitResult;
-	for (int32 Side = 0; Side < 2; ++Side)
+	// 由通知确定时机，仅在触发时取一次脚踝位置供怪异定位。
+	static const FName Left(TEXT("foot_l")), Right(TEXT("foot_r"));
+	const auto& Floor = Movement->CurrentFloor.HitResult;
+	const FVector Foot = Player->GetMesh()->GetSocketLocation(bRightFoot ? Right : Left);
+	const FVector Contact = FVector::PointPlaneProject(Foot, Floor.ImpactPoint, Floor.ImpactNormal);
+	using namespace UWGameplayTags::Noise::Movement;
+	if (Player->bIsCrouched)
 	{
-		const FVector Toe = Mesh->GetSocketLocation(Toes[Side]);
-		const FVector Ankle = Mesh->GetSocketLocation(Ankles[Side]);
-		const double ToeHeight = FVector::PointPlaneDist(Toe, Floor.ImpactPoint, Floor.ImpactNormal);
-		const double AnkleHeight = FVector::PointPlaneDist(Ankle, Floor.ImpactPoint, Floor.ImpactNormal);
-		// Manny 抬脚时可能先提踵。摆腿擦地时脚踝仍高，保留标记直到脚真正踩下。
-		if (ToeHeight > 9.0 || AnkleHeight > 14.0)
-		{
-			bFootRaised[Side] = true;
-		}
-		if (!bFootRaised[Side] || AnkleHeight > 10.25 || ToeHeight > 8.0)
-		{
-			continue;
-		}
-		bFootRaised[Side] = false;
-		if (GetWorld()->GetTimeSeconds() < NextStepTime)
-		{
-			continue;
-		}
-
-		// 后跟先着地时，脚尖还没完全放平。用接触点在地面上的投影发出同一声脚步。
-		const FVector Contact = FVector::PointPlaneProject(ToeHeight > 5.0 ? Ankle : Toe, Floor.ImpactPoint, Floor.ImpactNormal);
-		using namespace UWGameplayTags::Noise::Movement;
-		if (Player->bIsCrouched)
-		{
-			Emit(Definition->CrouchSound, Crouch, Contact);
-		}
-		else if (Player->IsSprinting())
-		{
-			Emit(Definition->SprintSound, Sprint, Contact);
-		}
-		else
-		{
-			Emit(Definition->WalkSound, Walk, Contact);
-		}
+		Emit(Definition->CrouchSound, Crouch, Contact);
+	}
+	else if (Player->IsSprinting())
+	{
+		Emit(Definition->SprintSound, Sprint, Contact);
+	}
+	else
+	{
+		Emit(Definition->WalkSound, Walk, Contact);
 	}
 }
 

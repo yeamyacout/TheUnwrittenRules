@@ -6,6 +6,7 @@
 #include "InvestigatorPoseSearch.h"
 #include "Misc/Paths.h"
 #include "Player/UWInvestigatorAnimInstance.h"
+#include "Player/UWInvestigatorFootsteps.h"
 #include "PoseSearch/PoseSearchAnimNotifies.h"
 #include "Retargeter/IKRetargetProcessor.h"
 #include "Retargeter/IKRetargeter.h"
@@ -44,6 +45,142 @@ namespace UW::Animation
 	T* Load(const FString& Package)
 	{
 		return LoadObject<T>(nullptr, *(Package + TEXT(".") + FPackageName::GetShortName(Package)));
+	}
+
+	// 在重定向后的 Manny 动画上离线标记着地帧，默认跳过已标注的片段。
+	int32 AddFootsteps(UAnimSequence* Clip, bool bReplace = false)
+	{
+		const FString Name = Clip->GetName();
+		// 只识别本工具的通知，保留姿势搜索区间及其他自定义标记。
+		const auto IsStep = [](const FAnimNotifyEvent& Event)
+		{
+			return Event.Notify && Event.Notify->IsA<UUWAnimNotify_InvestigatorFootstep>();
+		};
+		if (Name.Contains(TEXT("_Idle_")) || Name.Contains(TEXT("_Loop_Fall")) || Name.Contains(TEXT("_Land_Stand_"))
+			|| (!bReplace && Clip->Notifies.ContainsByPredicate(IsStep)))
+		{
+			return 0;
+		}
+
+		// 循环从末尾预读一段，避免漏掉跨越首尾的第一步。跳落和翻越只取恢复行走后的脚步。
+		const bool bLoop = Name.Contains(TEXT("_Loop_")) || Clip->bLoop;
+		const bool bLanding = Name.Contains(TEXT("_Land_")) || Name.Contains(TEXT("_Traversal_"));
+		const int32 End = Clip->GetNumberOfSampledKeys() - 1;
+		const FFrameRate Rate = Clip->GetSamplingFrameRate();
+		const int32 Lead = bLoop ? FMath::Min(End, Rate.AsFrameNumber(.5).Value) : 0;
+		FAnimPoseEvaluationOptions Options;
+		Options.bEvaluateCurves = false;
+		bool Raised[2]{};
+		const FName Toes[] = {TEXT("ball_l"), TEXT("ball_r")};
+		const FName Ankles[] = {TEXT("foot_l"), TEXT("foot_r")};
+		int32 Added = 0;
+		int32 TrackIndex = INDEX_NONE;
+		double LastTime = -1.;
+		double LandingHeight = 0.;
+		if (bLanding)
+		{
+			FAnimPose Last;
+			UAnimPoseExtensions::GetAnimPoseAtFrame(Clip, End, Options, Last);
+			if (!Last.IsValid())
+			{
+				return -1;
+			}
+			LandingHeight = UAnimPoseExtensions::GetBonePose(Last, TEXT("root"), EAnimPoseSpaces::World).GetLocation().Z;
+		}
+		for (int32 Frame = -Lead; Frame <= End - int32(bLoop); ++Frame)
+		{
+			FAnimPose Pose;
+			UAnimPoseExtensions::GetAnimPoseAtFrame(Clip, Frame < 0 ? End + Frame : Frame, Options, Pose);
+			if (!Pose.IsValid())
+			{
+				UE_LOG(LogUWImport, Error, TEXT("Cannot sample %s frame %d"), *Name, Frame);
+				return -1;
+			}
+			const double Time = Frame * Rate.AsInterval();
+			if (bLanding && FMath::Abs(UAnimPoseExtensions::GetBonePose(Pose, TEXT("root"), EAnimPoseSpaces::World).GetLocation().Z - LandingHeight) > 2.)
+			{
+				Raised[0] = Raised[1] = false;
+				LastTime = Time;
+				continue;
+			}
+			for (int32 Side = 0; Side < 2; ++Side)
+			{
+				const double Toe = UAnimPoseExtensions::GetBonePose(Pose, Toes[Side], EAnimPoseSpaces::World).GetLocation().Z - LandingHeight;
+				const double Ankle = UAnimPoseExtensions::GetBonePose(Pose, Ankles[Side], EAnimPoseSpaces::World).GetLocation().Z - LandingHeight;
+				Raised[Side] |= Toe > 9. || Ankle > 14.;
+				if (!Raised[Side] || Toe > 8. || Ankle > 10.5)
+				{
+					continue;
+				}
+				Raised[Side] = false;
+				if (Frame < 0 || Time - LastTime < .15)
+				{
+					continue;
+				}
+				LastTime = Time;
+				if (TrackIndex == INDEX_NONE)
+				{
+					Clip->Notifies.RemoveAll(IsStep);
+					TrackIndex = Clip->AnimNotifyTracks.IndexOfByPredicate([](const FAnimNotifyTrack& Track)
+					{
+						return Track.TrackName == TEXT("Footsteps");
+					});
+					if (TrackIndex == INDEX_NONE)
+					{
+						TrackIndex = Clip->AnimNotifyTracks.Emplace(TEXT("Footsteps"), FLinearColor(.15f, .65f, .9f));
+					}
+				}
+				auto* Step = NewObject<UUWAnimNotify_InvestigatorFootstep>(Clip, NAME_None, RF_Transactional);
+				Step->bRightFoot = Side == 1;
+				FAnimNotifyEvent& Event = Clip->Notifies.AddDefaulted_GetRef();
+				Event.Notify = Step;
+				Event.NotifyName = FName(*Step->GetNotifyName());
+				Event.Guid = FGuid::NewGuid();
+				Event.TrackIndex = TrackIndex;
+				Event.TriggerWeightThreshold = .25f;
+				// 接触发生在上个采样与当前采样之间，取中点避免整帧向后取整。
+				const float ContactTime = FMath::Max(0., Time - .5 * Rate.AsInterval());
+				Event.Link(Clip, ContactTime);
+				Event.TriggerTimeOffset = GetTriggerTimeOffsetForType(Clip->CalculateOffsetForNotify(ContactTime));
+				++Added;
+			}
+		}
+		if (Added)
+		{
+			Clip->SortNotifies();
+			Clip->RefreshCacheData();
+		}
+		return Added;
+	}
+
+	// 原地补齐已安装的运动匹配与基础混合空间动画，不改数据资产和搜索库。
+	bool UpdateFootsteps(bool bReplace)
+	{
+		int32 Updated = 0, Steps = 0, Scanned = 0;
+		for (const FString& Root : {OutputPath, MatchingPath + TEXT("Clips/")})
+		{
+			TArray<FString> Files;
+			IFileManager::Get().FindFiles(Files, *FPackageName::LongPackageNameToFilename(Root), TEXT("uasset"));
+			for (const FString& File : Files)
+			{
+				if (!File.StartsWith(TEXT("M_Neutral_")) || (Root == OutputPath && File.Contains(TEXT("_Traversal_"))))
+				{
+					continue;
+				}
+				auto* Clip = Load<UAnimSequence>(Root + FPaths::GetBaseFilename(File));
+				const int32 Count = Clip ? AddFootsteps(Clip, bReplace) : -1;
+				if (Count < 0 || (Count > 0 && !Save(Clip)))
+				{
+					UE_LOG(LogUWImport, Error, TEXT("Could not annotate %s"), *File);
+					return false;
+				}
+				++Scanned;
+				Steps += Count;
+				Updated += Count > 0;
+			}
+		}
+		UE_LOG(LogUWImport, Display, TEXT("Footsteps: scanned %d clips, updated %d, added %d notifies"), Scanned, Updated, Steps);
+		return Scanned > 0;
 	}
 
 	// Estimate the stride after IK from planted toes. Retargeting the original root alone
@@ -300,7 +437,7 @@ namespace UW::Animation
 				}
 				Output->RefreshCacheData();
 			}
-			return Save(Output) ? Output : nullptr;
+			return (bVault || AddFootsteps(Output) >= 0) && Save(Output) ? Output : nullptr;
 		}
 
 		// 生成调查员的基础移动和翻越动画资源。
@@ -463,6 +600,10 @@ UUWImportGaspCommandlet::UUWImportGaspCommandlet()
 int32 UUWImportGaspCommandlet::Main(const FString& Params)
 {
 	using namespace UW::Animation;
+	if (FParse::Param(*Params, TEXT("FootstepsOnly")))
+	{
+		return UpdateFootsteps(FParse::Param(*Params, TEXT("ReplaceFootsteps"))) ? 0 : 1;
+	}
 	FString Directory;
 	if (!FParse::Value(*Params, TEXT("GaspProject="), Directory))
 	{

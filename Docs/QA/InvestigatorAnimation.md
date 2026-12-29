@@ -17,14 +17,17 @@
 
 低头向前走两秒，切换到冲刺，再松开移动键。每次落脚应只有一声，普通走步轻于冲刺。碰到墙停止移动后不应持续响。分别在 30、60、120 帧观察。用 `TheUnwrittenRules.Player.MovementNoise` 检查动画落脚、实际传播的间隔、停步以及巡夜人从警告转为追猎的过程。声卡、蓝牙和设备缓冲引入的延迟仍需实际试听。
 
-`BP_Investigator` 上的 `Footsteps` 在世界网格完成动画求值时检查同一侧脚踝和前脚掌。第一人称网格复用姿势，不重复播放。只有脚真正落下才消费抬脚标记。发给 AI 的位置投影到地面，音效和噪声事件在同一次落脚触发。
+在本机 `LocalGASP/MotionMatching/Clips` 里打开步行动画，查看 `Footsteps` 轨道。左右脚的 `Footstep L` 和 `Footstep R` 可在时间轴上拖动。新片段也可手动添加 `Investigator Footstep`，勾选 `Right Foot` 表示右脚。
+
+`BP_Investigator` 的世界网格把通知传给 `Footsteps` 组件。第一人称网格只复制姿势。组件使用当前步态和 `DA_Investigator` 选择声音，将对应脚踝的位置投影到地面后上报听觉事件。蹲行保持静音，翻越完成和重落地沿用各自的事件。
 
 | DA_Investigator 设置 | 本地音量 | AI 响度 | 传播上限 |
 | --- | ---: | ---: | ---: |
 | Walk Sound | 0.40 | 0.20 | 6 米 |
 | Sprint Sound | 0.76 | 0.80 | 32 米 |
+| Crouch Sound | 0 | 0.05 | 2 米 |
 
-每组 6 个片段，连续两步避开同一录音。资产在 `Player/Audio`，使用 48 kHz 单声道 PCM 并设为 Force Inline。原始剪辑位于 `ArtSource/Audio`。每组都可以在数据资产中替换。初始版本的两组实录经单步切分、均衡、动态调整、轻微早期反射和起音裁切。冲刺另叠加鞋底摩擦细节。
+走路与冲刺各有 6 个片段，连续两步避开同一录音。资产在 `Player/Audio`，使用 48 kHz 单声道 PCM 并设为 Force Inline。原始剪辑位于 `ArtSource/Audio`。每组都可以在数据资产中替换。初始版本的两组实录经单步切分、均衡、动态调整、轻微早期反射和起音裁切。冲刺另叠加鞋底摩擦细节。
 
 - 石路步行取自 [Fission9 的 Hiking Boot Footsteps on Stone](https://freesound.org/people/Fission9/sounds/521590/)，[CC0](https://creativecommons.org/publicdomain/zero/1.0/)。
 - 靴子跑步取自 [sturmankin 的 concrete_17c_boots_run.wav](https://freesound.org/people/sturmankin/sounds/272301/)，[CC0](https://creativecommons.org/publicdomain/zero/1.0/)。
@@ -61,6 +64,20 @@ $sample = "D:\UE_project\GameAnimationSample"
 
 已安装时命令保留本机文件。若需从头重建，请关闭 UE，把 `Content/TheUnwrittenRules/Player/Animations/LocalGASP` 移到工程外备份，再运行命令。Git 忽略此目录。公开仓库只提交工程蓝图、代码和导入工具，本机的 Fab 样例及重定向源资源保留在本地。参见 [Fab 标准许可](https://www.fab.com/eula) 和 [UE 模板示例许可第 5 条](https://www.unrealengine.com/eula/unreal)。
 
+新导入的移动片段会自动生成落脚通知。已有的本机动作库可在关闭编辑器后运行下列命令补齐。它只扫描本机重定向的片段，跳过已有调查员落脚通知的片段，以保留手工调整。
+
+```powershell
+& $editor "$PWD\TheUnwrittenRules.uproject" -run=UWImportGasp -FootstepsOnly -nullrhi -unattended -nop4 -nosound -NoLiveCoding -NoSaveConfig
+```
+
+需要重新定位已有通知时，在上述命令中追加 `-ReplaceFootsteps`。它会替换调查员的落脚标记，手工调整的时间也会被覆盖。其他通知和搜索区间保留。
+
 ## 自动检查
+
+运行 `TheUnwrittenRules.Player.MovementNoise` 检查实际落脚通知、第一人称脚部姿势、步频、AI 听觉、翻越和落地。下面的命令会另外启用 UE 离线音频设备，逐帧检查走跑音效进入播放队列时，第一人称同侧脚是否已进入接地区间。这个检查无法测量耳机或扬声器的输出延迟。
+
+```powershell
+& $editor "$PWD\TheUnwrittenRules.uproject" -DeterministicAudio -NoAudioThread -nullrhi -unattended -nop4 -NoSaveConfig -NoLoadStartupPackages "-ExecCmds=Automation RunTests TheUnwrittenRules.Player.MovementNoise; Quit" "-TestExit=Automation Test Queue Empty"
+```
 
 在编辑器的自动化测试中运行 `TheUnwrittenRules.Player.Animation` 和 `TheUnwrittenRules.Player.MotionMatching`。前者检查身体、视图、本机动作集和过栏曲线。后者检查匹配节点、姿势历史、左右脚目标和 IK。运行前需要安装本地数据，还会检查 Chooser 结果、索引覆盖、特征数值、根骨锁定和前向循环的索引速度。
