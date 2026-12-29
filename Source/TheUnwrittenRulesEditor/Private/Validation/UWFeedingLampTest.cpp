@@ -7,7 +7,6 @@
 #include "BehaviorTree/BehaviorTreeComponent.h"
 #include "BehaviorTree/BehaviorTree.h"
 #include "BehaviorTree/BlackboardData.h"
-#include "BehaviorTree/Tasks/BTTask_Wait.h"
 #include "Anomalies/AI/Tasks/UWBTTask_WaitForSignal.h"
 #include "Anomalies/Base/UWAnomalyPawn.h"
 #include "Anomalies/StreetLamp/UWFeedingLamp.h"
@@ -16,7 +15,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "EdGraph/EdGraph.h"
 #include "Engine/Blueprint.h"
-#include "Engine/TargetPoint.h"
+#include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Framework/UWGameMode.h"
 #include "GAS/Types/UWAbilityGrant.h"
@@ -55,9 +54,21 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 	World->GetWorldSettings()->DefaultGameMode = ModeClass;
 	World->SpawnActor<APlayerStart>(FVector(0, 0, 100), FRotator::ZeroRotator);
 	const FVector Centre(1500, 0, 0);
-	auto* Anchor = World->SpawnActor<ATargetPoint>(Centre, FRotator::ZeroRotator);
-	Anchor->Tags.Add(TEXT("UW.Lamp"));
-	World->SpawnActor<ATargetPoint>(FVector(3000, 0, 0), FRotator::ZeroRotator);
+	// 开局前直接放置两盏灯，模拟关卡中手动摆放的蓝图实例。
+	auto* LampClass = LoadClass<AUWAnomalyPawn>(nullptr,
+		TEXT("/Game/TheUnwrittenRules/Anomalies/StreetLamp/Blueprints/BP_FeedingLamp.BP_FeedingLamp_C"));
+	if (!TestNotNull(TEXT("Feeding lamp Blueprint"), LampClass))
+	{
+		return false;
+	}
+	constexpr float Separation = 1200.f;
+	auto* Actor = World->SpawnActor<AUWAnomalyPawn>(LampClass, Centre, FRotator::ZeroRotator);
+	auto* OtherActor = World->SpawnActor<AUWAnomalyPawn>(LampClass, Centre + FVector(Separation, 0, 0),
+		FRotator::ZeroRotator);
+	if (!TestNotNull(TEXT("First placed lamp"), Actor) || !TestNotNull(TEXT("Second placed lamp"), OtherActor))
+	{
+		return false;
+	}
 	if (!Test.BeginPlayInTestWorld())
 	{
 		Test.ForwardErrorMessages(this);
@@ -71,11 +82,11 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 			Lamps.Add(*It);
 		}
 	}
-	if (!TestEqual(TEXT("Only the marked lamp spawned"), Lamps.Num(), 1))
+	if (!TestEqual(TEXT("Only the two placed lamps exist at startup"), Lamps.Num(), 2)
+		|| !TestTrue(TEXT("Both placed lamps are preserved"), Lamps.Contains(Actor) && Lamps.Contains(OtherActor)))
 	{
 		return false;
 	}
-	auto* Actor = Lamps[0];
 	auto* Lamp = UUWFeedingLamp::FindLamp(Actor);
 	auto* ASC = Actor->GetAbilitySystemComponent();
 	auto* Mode = World->GetAuthGameMode<AUWGameMode>();
@@ -153,7 +164,7 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Ability has an editable event graph"), HasEventGraph(Lamp->GetFeedingAbility().Get()));
 	TestTrue(TEXT("Per-controller blackboard"), Board->GetBlackboardAsset()
 		&& Board->GetBlackboardAsset() == Asset->BlackboardAsset);
-	TestEqual(TEXT("Recovery time supplied by ability"), Board->GetValueAsFloat(TEXT("BlackoutSeconds")), Timing->BlackoutSeconds);
+	TestTrue(TEXT("Blackboard has no recovery timer"), Board->GetKeyID(TEXT("BlackoutSeconds")) == FBlackboard::InvalidKey);
 	TestTrue(TEXT("Sleeps without polling"), Tree->GetActiveNode() && Tree->GetActiveNode()->IsA<UUWBTTask_WaitForSignal>());
 
 	// The sensor alone must never activate GAS, even with the investigator inside.
@@ -188,10 +199,10 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("GAS rejects a second activation"), ASC->TryActivateAbilityByClass(Lamp->GetFeedingAbility()));
 	Move(-R - 70.f);
 	Advance(Timing->WarningSeconds - .29f);
-	TestTrue(TEXT("Blackboard cleared on exit, tree owns the blackout wait"),
+	TestTrue(TEXT("Blackboard cleared on exit, tree waits for the active ability"),
 		!Board->GetValueAsObject(TEXT("Investigator"))
 		&& Board->GetValueAsEnum(TEXT("Phase")) == uint8(EUWLampPhase::Blackout)
-		&& Tree->GetActiveNode() && Tree->GetActiveNode()->IsA<UBTTask_Wait>()
+		&& Tree->GetActiveNode() && Tree->GetActiveNode()->IsA<UUWBTTask_WaitForSignal>()
 		&& ASC->HasMatchingGameplayTag(Busy));
 	TestTrue(TEXT("Leaving saves the player without prolonging the warning"), Lamp->CycleNumber == 1
 		&& Lamp->Phase == EUWLampPhase::Blackout && Lamp->Beam->Intensity == 0 && !Player->IsConsumed());
@@ -207,10 +218,7 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 		&& !ASC->HasMatchingGameplayTag(Busy) && Lamp->Beam->Intensity > 0 && !Player->IsConsumed());
 
 	TestEqual(TEXT("Cancellation did not use a stale target"), Lamp->CycleNumber, 2);
-	// Start two staggered activations. The first tree's signal must never relight the second lamp.
-	constexpr float Separation = 1200.f;
-	auto* OtherActor = World->SpawnActor<AUWAnomalyPawn>(Mode->FeedingLampClass, Centre + FVector(Separation, 0, 0),
-		FRotator::ZeroRotator);
+	// 两盏灯错时启动，停止第一棵树不应影响任一能力的熄灯倒计时。
 	auto* Other = UUWFeedingLamp::FindLamp(OtherActor);
 	auto* OtherAI = Other ? Cast<AAIController>(OtherActor->GetController()) : nullptr;
 	if (!TestNotNull(TEXT("Second lamp controller"), OtherAI)
@@ -227,13 +235,15 @@ bool FUWFeedingLampTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Independent overlapping warnings"), Lamp->Phase == EUWLampPhase::Warning
 		&& Other->Phase == EUWLampPhase::Warning && Other->CycleNumber == 1);
 	Move(-R - 100.f);
+	Tree->StopTree(EBTStopMode::Forced);
 	Advance(Timing->WarningSeconds + Timing->BlackoutSeconds - .4f);
-	TestTrue(TEXT("The first recovery event cannot end the other ability"), Lamp->Phase == EUWLampPhase::Lit
+	TestTrue(TEXT("Each ability recovers independently even with the first tree stopped"), Lamp->Phase == EUWLampPhase::Lit
 		&& !ASC->HasMatchingGameplayTag(Busy) && Other->Phase == EUWLampPhase::Blackout
 		&& OtherActor->GetAbilitySystemComponent()->HasMatchingGameplayTag(Busy) && !Player->IsConsumed());
+	Tree->StartTree(*Asset);
 	OtherActor->GetAbilitySystemComponent()->CancelAllAbilities();
 	Advance(.08f);
-	TestTrue(TEXT("Cancelling a blackout interrupts its wait"), Other->Phase == EUWLampPhase::Lit
+	TestTrue(TEXT("Cancelling the ability ends its blackout immediately"), Other->Phase == EUWLampPhase::Lit
 		&& !OtherActor->GetAbilitySystemComponent()->HasMatchingGameplayTag(Busy));
 	Move(Separation);
 	Advance(.12f);

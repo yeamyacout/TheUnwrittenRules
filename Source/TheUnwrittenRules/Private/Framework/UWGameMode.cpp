@@ -1,33 +1,10 @@
 #include "Framework/UWGameMode.h"
 
-#include "Anomalies/Base/UWAnomalyPawn.h"
 #include "Camera/PlayerCameraManager.h"
-#include "Engine/TargetPoint.h"
 #include "Engine/World.h"
-#include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "Player/UWInvestigatorCharacter.h"
 #include "TimerManager.h"
-
-// 在带有指定标记的关卡位置生成食人路灯。
-void AUWGameMode::StartPlay()
-{
-	// An unmarked level is unaffected. Resolve the content-defined class once, before pawn BeginPlay.
-	if (FeedingLampClass && !FeedingLampMarker.IsNone())
-	{
-		for (TActorIterator<ATargetPoint> It(GetWorld()); It; ++It)
-		{
-			if (It->ActorHasTag(FeedingLampMarker))
-			{
-				FActorSpawnParameters Params;
-				Params.OverrideLevel = It->GetLevel();
-				Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-				GetWorld()->SpawnActor<AUWAnomalyPawn>(FeedingLampClass, It->GetActorLocation(), It->GetActorRotation(), Params);
-			}
-		}
-	}
-	Super::StartPlay();
-}
 
 // 确认调查员死亡并安排下一名调查员重生。
 bool AUWGameMode::ConsumeInvestigator(AUWInvestigatorCharacter* Investigator)

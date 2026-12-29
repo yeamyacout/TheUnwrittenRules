@@ -25,8 +25,8 @@ enum class EUWLampPhase : uint8
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FUWLampPhaseChanged, EUWLampPhase, Phase);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FUWLampConsumed, AUWInvestigatorCharacter*, Investigator);
 
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_FourParams(FUWLampReading, UBlackboardComponent*, Board,
-	AUWInvestigatorCharacter*, Investigator, EUWLampPhase, CurrentPhase, float, BlackoutSeconds);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FUWLampReading, UBlackboardComponent*, Board,
+	AUWInvestigatorCharacter*, Investigator, EUWLampPhase, CurrentPhase);
 
 /** Lamp-only perception and presentation. BP_FeedingLamp owns the geometry and all GAS configuration. */
 UCLASS(ClassGroup=(Anomaly), meta=(BlueprintSpawnableComponent, DisplayName="Feeding Lamp"))
@@ -59,11 +59,6 @@ public:
 	/** Typed lookup for the behavior tree and the ability graph. */
 	UFUNCTION(BlueprintPure, Category="Lamp|Rule")
 	static UUWFeedingLamp* FindLamp(const AActor* Actor);
-
-	// 检查此刻是否有调查员位于光圈内。
-	/** The tree may run one frame after a blackboard notification. */
-	UFUNCTION(BlueprintPure, Category="Lamp|Perception")
-	bool HasInvestigatorInLight() const;
 
 	// 重新采样并返回当前光圈内的调查员列表。
 	/** Take a new sample at the deadline. Never use the blackboard's last target as a victim. */

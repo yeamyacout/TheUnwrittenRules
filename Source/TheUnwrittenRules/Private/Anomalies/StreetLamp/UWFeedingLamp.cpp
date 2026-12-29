@@ -97,7 +97,9 @@ void UUWFeedingLamp::BeginPlay()
 	SetOutput(LitTint, 1.f);
 	if (Pawn->HasAuthority())
 	{
+		//注册事件，当有角色触发碰撞盒的重叠事件时触发函数
 		Pawn->OnActorBeginOverlap.AddUniqueDynamic(this, &ThisClass::WakeForPawn);
+		//注册控制器变化事件，以后控制器变化时调用
 		Pawn->ReceiveControllerChangedDelegate.AddUniqueDynamic(this, &ThisClass::ControllerChanged);
 		SetComponentTickEnabled(true);
 	}
@@ -175,12 +177,6 @@ bool UUWFeedingLamp::CollectOccupants(TArray<AUWInvestigatorCharacter*>& Out) co
 	return !Nearby.IsEmpty();
 }
 
-// 检查此刻是否有调查员位于光圈内。
-bool UUWFeedingLamp::HasInvestigatorInLight() const
-{
-	return !SnapshotLightPool().IsEmpty();
-}
-
 // 重新采样并返回当前光圈内的调查员列表。
 TArray<AUWInvestigatorCharacter*> UUWFeedingLamp::SnapshotLightPool() const
 {
@@ -203,15 +199,10 @@ void UUWFeedingLamp::PublishReading(AUWInvestigatorCharacter* Investigator)
 	{
 		return;
 	}
-	const auto Ability = GetFeedingAbility();
-	if (!Ability)
-	{
-		return; // A child Blueprint may intentionally remove the feeding grant.
-	}
 	LastBoard = Board;
 	LastPhase = Phase;
 	LastInvestigator = Investigator;
-	OnReadingChanged.Broadcast(Board, Investigator, Phase, FMath::Max(.1f, Ability.GetDefaultObject()->BlackoutSeconds));
+	OnReadingChanged.Broadcast(Board, Investigator, Phase);
 }
 
 // 更新光圈内的目标，并决定是否继续逐帧检测。

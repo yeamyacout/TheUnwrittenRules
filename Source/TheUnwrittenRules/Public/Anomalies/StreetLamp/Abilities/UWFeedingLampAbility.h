@@ -24,7 +24,7 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Lamp|Timing", meta=(ClampMin="0.5", Units="s"))
 	float WarningSeconds = 1.8f;
 
-	/** Published to the blackboard for the behavior tree's recovery wait. */
+	// 吞噬结算后，能力保持熄灯的时长。
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Lamp|Timing", meta=(ClampMin="0.1", Units="s"))
 	float BlackoutSeconds = 2.4f;
 

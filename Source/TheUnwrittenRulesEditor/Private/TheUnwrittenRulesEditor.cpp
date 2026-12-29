@@ -1,9 +1,5 @@
 #include "Modules/ModuleManager.h"
 
-#include "Editor.h"
-#include "Migrations/UWFeedingLampMigration.h"
-#include "Misc/App.h"
-
 #include "GAS/Types/UWAbilityGrant.h"
 #include "GAS/Types/UWEffectGrant.h"
 #include "DetailWidgetRow.h"
@@ -11,6 +7,7 @@
 #include "IPropertyTypeCustomization.h"
 #include "PropertyEditorModule.h"
 #include "PropertyHandle.h"
+#include "UObject/UnrealType.h"
 
 namespace UW::Anomalies
 {
@@ -56,7 +53,7 @@ namespace UW::Anomalies
 	class FEditorModule final : public IModuleInterface
 	{
 	public:
-		// 注册能力和效果的详情面板布局及路灯配置迁移回调。
+		// 注册能力和效果的详情面板布局。
 		virtual void StartupModule() override
 		{
 			auto& Editor = FModuleManager::LoadModuleChecked<FPropertyEditorModule>("PropertyEditor");
@@ -72,26 +69,17 @@ namespace UW::Anomalies
 			};
 			Register(FUWAbilityGrant::StaticStruct(), GET_MEMBER_NAME_CHECKED(FUWAbilityGrant, Ability));
 			Register(FUWEffectGrant::StaticStruct(), GET_MEMBER_NAME_CHECKED(FUWEffectGrant, Effect));
-
-			if (GIsEditor && !IsRunningCommandlet() && !IsRunningGame() && !FApp::IsUnattended())
-			{
-				MigrationHandle = FEditorDelegates::OnEditorInitialized.AddStatic(&MigrateFeedingLampDefinition);
-			}
 		}
 
-		// 移除迁移回调并注销自定义布局。
+		// 注销能力和效果的详情面板布局。
 		virtual void ShutdownModule() override
 		{
-			FEditorDelegates::OnEditorInitialized.Remove(MigrationHandle);
 			if (auto* Editor = FModuleManager::GetModulePtr<FPropertyEditorModule>("PropertyEditor"))
 			{
 				Editor->UnregisterCustomPropertyTypeLayout(FUWAbilityGrant::StaticStruct()->GetFName());
 				Editor->UnregisterCustomPropertyTypeLayout(FUWEffectGrant::StaticStruct()->GetFName());
 			}
 		}
-
-	private:
-		FDelegateHandle MigrationHandle;
 	};
 }
 

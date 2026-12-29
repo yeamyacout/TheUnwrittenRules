@@ -53,7 +53,7 @@
 | `Anomalies/AI`、`Anomalies/AI/Tasks` | 共享控制器和行为树任务 |
 | `Anomalies/StreetLamp`、`Anomalies/StreetLamp/Abilities` | 灯具感知与表现组件、吞噬能力 |
 
-在 C++ 中包含 `GameplayTags/UWGameplayTags.h`，例如通过 `UWGameplayTags::State::Anomaly::FeedingLamp::Active` 访问 `State.Anomaly.FeedingLamp.Active`。编辑器仍可直接选择这些原生标签。关卡标记 `UW.Lamp` 是 Target Point 的 Actor Tag，单独在游戏模式中配置。
+在 C++ 中包含 `GameplayTags/UWGameplayTags.h`，例如通过 `UWGameplayTags::State::Anomaly::FeedingLamp::Active` 访问 `State.Anomaly.FeedingLamp.Active`。编辑器仍可直接选择这些原生标签。
 
 ## 工程外层
 
