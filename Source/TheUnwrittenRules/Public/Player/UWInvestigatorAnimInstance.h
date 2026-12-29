@@ -77,8 +77,10 @@ public:
 	virtual void NativeInitializeAnimation() override;
 	// 根据角色运动和姿态更新动画参数。
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
-	// 在动画图求值结束后读取本帧匹配的姿势。
+#if WITH_EDITOR
+	// 在编辑器中读取实际匹配结果，供动画蓝图调试。
 	virtual void NativePostEvaluateAnimation() override;
+#endif
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Motion Matching")
 	bool bEnableMotionMatching = true;
@@ -132,8 +134,10 @@ public:
 	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Motion Matching")
 	float FootPlacementAlpha = 0.f;
 
+#if WITH_EDITORONLY_DATA
 	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Motion Matching")
 	FPoseSearchBlueprintResult MatchedPose;
+#endif
 
 	// Assign the template set and the optional, locally licensed set in ABP_Investigator.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Animation")
@@ -179,6 +183,10 @@ public:
 	float VaultSeconds = 0.f;
 
 private:
+	// 仅在备用动画生效时计算方向、步态和播放速率。
+	void UpdateFallbackLocomotion(const AUWInvestigatorCharacter& Player, float DeltaSeconds, bool bResume);
+	// 使用翻越组件的进度更新动作时间和混合权重。
+	void UpdateVaultAnimation(const AUWInvestigatorCharacter& Player, float DeltaSeconds);
 	// 初始化运动匹配节点和数据库选择表。
 	void InitializeMatching();
 	// 更新预测轨迹并为运动匹配节点选择数据库。

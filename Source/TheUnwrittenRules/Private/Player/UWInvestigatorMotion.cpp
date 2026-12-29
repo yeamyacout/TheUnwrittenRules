@@ -64,7 +64,9 @@ void UUWInvestigatorAnimInstance::InitializeMatching()
 	PhaseRemaining = FallSpeed = ExitWindow = FootPlacementAlpha = 0.f;
 	bWasVaulting = false;
 	MotionQuery = {};
+#if WITH_EDITOR
 	MatchedPose = {};
+#endif
 	if (!bEnableMotionMatching || MotionChooser.IsNull() ||
 		!FPackageName::DoesPackageExist(MotionChooser.ToSoftObjectPath().GetLongPackageName()))
 	{
@@ -268,7 +270,8 @@ void UUWInvestigatorAnimInstance::UpdateMatching(const AUWInvestigatorCharacter&
 	}
 }
 
-// 在动画图求值结束后读取本帧匹配的姿势。
+#if WITH_EDITOR
+// 在编辑器中读取实际匹配结果，供动画蓝图调试。
 void UUWInvestigatorAnimInstance::NativePostEvaluateAnimation()
 {
 	Super::NativePostEvaluateAnimation();
@@ -283,3 +286,4 @@ void UUWInvestigatorAnimInstance::NativePostEvaluateAnimation()
 		MatchedPose = {};
 	}
 }
+#endif

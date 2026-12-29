@@ -19,8 +19,27 @@ namespace UWGameplayTags
 		UE_DEFINE_GAMEPLAY_TAG(Active, "State.Anomaly.FeedingLamp.Active");
 	}
 
-	namespace Event::Anomaly::FeedingLamp
+	namespace Ability::Investigator
 	{
-		UE_DEFINE_GAMEPLAY_TAG(Relight, "Event.Anomaly.FeedingLamp.Relight");
+		UE_DEFINE_GAMEPLAY_TAG(Sprint, "Ability.Investigator.Sprint");
+		UE_DEFINE_GAMEPLAY_TAG(Crouch, "Ability.Investigator.Crouch");
+		UE_DEFINE_GAMEPLAY_TAG(Vault, "Ability.Investigator.Vault");
+	}
+
+	namespace State::Investigator
+	{
+		UE_DEFINE_GAMEPLAY_TAG(Sprinting, "State.Investigator.Sprinting");
+		UE_DEFINE_GAMEPLAY_TAG(Crouching, "State.Investigator.Crouching");
+		UE_DEFINE_GAMEPLAY_TAG(Vaulting, "State.Investigator.Vaulting");
+		UE_DEFINE_GAMEPLAY_TAG(Exhausted, "State.Investigator.Exhausted");
+		UE_DEFINE_GAMEPLAY_TAG(Dead, "State.Investigator.Dead");
+		UE_DEFINE_GAMEPLAY_TAG(BlockSprint, "State.Investigator.BlockSprint");
+		UE_DEFINE_GAMEPLAY_TAG(BlockCrouch, "State.Investigator.BlockCrouch");
+		UE_DEFINE_GAMEPLAY_TAG(BlockVault, "State.Investigator.BlockVault");
+	}
+
+	namespace Data::Investigator
+	{
+		UE_DEFINE_GAMEPLAY_TAG(StaminaDelta, "Data.Investigator.StaminaDelta");
 	}
 }

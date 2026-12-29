@@ -1,15 +1,26 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "AbilitySystemInterface.h"
+#include "GameplayAbilitySpecHandle.h"
+#include "GameplayEffectTypes.h"
 #include "GameFramework/Character.h"
+#include "GAS/Types/UWGrantedHandles.h"
+#include "Player/Abilities/UWInvestigatorAbilitySet.h"
 #include "UWInvestigatorCharacter.generated.h"
 
+class UAbilitySystemComponent;
+class UUWGA_Sprint;
+class UUWGA_Crouch;
+class UUWGA_Vault;
+class UUWInvestigatorAttributeSet;
 class UCameraComponent;
 class USceneComponent;
 class USkeletalMeshComponent;
+class UUWVaultComponent;
 
 UCLASS(Abstract, Blueprintable)
-class THEUNWRITTENRULES_API AUWInvestigatorCharacter : public ACharacter
+class THEUNWRITTENRULES_API AUWInvestigatorCharacter : public ACharacter, public IAbilitySystemInterface
 {
 	GENERATED_BODY()
 
@@ -17,37 +28,47 @@ public:
 	// 配置调查员的移动、第一人称镜头和全身网格。
 	AUWInvestigatorCharacter();
 
-	// 返回第一人称摄像机组件。
-	UFUNCTION(BlueprintPure, Category="Investigator|View")
-	UCameraComponent* GetFirstPersonCamera() const { return FirstPersonCamera; }
+	// 返回当前调查员独立拥有的能力系统。
+	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
 
 	// 返回第一人称视角使用的身体网格组件。
 	UFUNCTION(BlueprintPure, Category="Investigator|View")
 	USkeletalMeshComponent* GetFirstPersonMesh() const { return FirstPersonMesh; }
 
+	// 将移动输入转换为角色的前后和左右移动。
+	UFUNCTION(BlueprintCallable, Category="Investigator|Input")
+	void MoveInvestigator(FVector2D Axis);
+
+	// 根据视角输入调整水平朝向和俯仰角。
+	UFUNCTION(BlueprintCallable, Category="Investigator|Input")
+	void LookAround(FVector2D Axis);
+
+	// 根据按键状态请求蹲下或起身。
+	UFUNCTION(BlueprintCallable, Category="Investigator|Input")
+	void SetCrouchHeld(bool bHeld);
+
 	// 记录玩家是否按住冲刺键。
 	UFUNCTION(BlueprintCallable, Category="Investigator|Movement")
-	void SetSprintHeld(bool bHeld) { bSprintHeld = bHeld; }
+	void SetSprintHeld(bool bHeld);
 
 	// 返回当前剩余体力的比例。
 	UFUNCTION(BlueprintPure, Category="Investigator|Movement")
-	float GetStaminaFraction() const { return Stamina; }
+	float GetStaminaFraction() const;
 
 	// 判断调查员是否正在冲刺。
 	UFUNCTION(BlueprintPure, Category="Investigator|Movement")
-	bool IsSprinting() const { return bSprinting; }
+	bool IsSprinting() const;
 
 	// 判断玩家是否按住冲刺键且当前姿态和体力允许冲刺。
-	// The mesh can update before Tick recomputes bSprinting on landing or after a vault.
-	bool HasSprintIntent() const { return bSprintHeld && !bExhausted && !bIsCrouched && !bVaulting; }
+	bool HasSprintIntent() const;
 
 	// 判断调查员是否正在翻越障碍。
 	UFUNCTION(BlueprintPure, Category="Investigator|Movement")
-	bool IsVaulting() const { return bVaulting; }
+	bool IsVaulting() const;
 
 	// 返回当前翻越动作的进度。
 	UFUNCTION(BlueprintPure, Category="Investigator|Movement")
-	float GetVaultProgress() const { return VaultTime; }
+	float GetVaultProgress() const;
 
 	// 返回平滑处理后的蹲伏混合权重。
 	UFUNCTION(BlueprintPure, Category="Investigator|Movement")
@@ -73,24 +94,46 @@ public:
 	virtual void OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
 	// 起身时补偿胶囊高度变化。
 	virtual void OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
-	// 在组件就绪后完成第一人称身体的显示设置。
+	// 在组件就绪后设置第一人称身体并初始化 GAS。
 	virtual void PostInitializeComponents() override;
+	// 等角色和控制器就绪后尝试激活出生能力。
+	virtual void BeginPlay() override;
+	// 控制器变化后更新 GAS 缓存的角色信息。
+	virtual void NotifyControllerChanged() override;
+	// 离开世界时回收初始能力和持续效果。
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	// 失去控制时重置调查员的操作状态。
 	virtual void UnPossessed() override;
 
 protected:
-	// 将移动输入转换为角色的前后和左右移动。
-	// BP_Investigator routes the Enhanced Input events to these intent handlers.
-	UFUNCTION(BlueprintCallable, Category="Investigator|Input")
-	void MoveInvestigator(FVector2D Axis);
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Investigator|GAS")
+	TObjectPtr<UAbilitySystemComponent> Abilities;
 
-	// 根据视角输入调整水平朝向和俯仰角。
-	UFUNCTION(BlueprintCallable, Category="Investigator|Input")
-	void LookAround(FVector2D Axis);
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Investigator|GAS")
+	TObjectPtr<UUWInvestigatorAttributeSet> Attributes;
 
-	// 根据按键状态请求蹲下或起身。
-	UFUNCTION(BlueprintCallable, Category="Investigator|Input")
-	void SetCrouchHeld(bool bHeld);
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|GAS", meta=(AllowAbstract="false"))
+	TSubclassOf<UUWGA_Sprint> SprintAbility;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|GAS", meta=(AllowAbstract="false"))
+	TSubclassOf<UUWGA_Crouch> CrouchAbility;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|GAS", meta=(AllowAbstract="false"))
+	TSubclassOf<UUWGA_Vault> VaultAbility;
+
+	/** 在这里直接添加额外的能力和效果，三个移动能力保留独立的按键绑定。 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|GAS")
+	FUWInvestigatorAbilitySet InitialGrants;
+
+	/** 可选的共用配置。能力同类时优先使用本蓝图配置，效果先应用表格再应用本蓝图。 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|GAS", meta=(RowType="/Script/TheUnwrittenRules.UWInvestigatorAbilitySet"))
+	FDataTableRowHandle SharedAbilitySet;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Movement", meta=(ClampMin="1"))
+	float InitialMaxStamina = 100.f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Investigator|Vault")
+	TObjectPtr<UUWVaultComponent> VaultComponent;
 
 	// The world mesh owns the pose. This local rendering pass copies and adjusts it.
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Investigator|View")
@@ -144,33 +187,45 @@ protected:
 
 private:
 	friend class AUWGameMode;
+	friend class UUWGA_Sprint;
+	friend class UUWGA_Vault;
+
+	// 使用本角色的蓝图默认值初始化属性和移动能力。
+	void InitializeInvestigatorGAS();
+	// 授予移动能力和额外能力，再依次应用出生效果。
+	void GrantInitialAbilitiesAndEffects();
+	// 首次接管时只尝试一次标记为出生激活的能力。
+	void ActivateStartupAbilities();
+	// 检查按键、移动状态和冲刺资格。
+	bool CanSprintNow() const;
+	// 将生效中的移动速度应用给 CharacterMovement。
+	void ApplyMovementSpeed(bool bSprint);
+	// 响应改变移动速度的效果。
+	void OnSpeedChanged(const FOnAttributeChangeData& Change);
+	// 根据剩余体力同步力竭标签和恢复阈值。
+	void OnStaminaChanged(const FOnAttributeChangeData& Change);
+	// 在阻断标签出现时立即中止对应动作。
+	void OnMovementBlocked(FGameplayTag Tag, int32 Count);
+
+	FUWGrantedHandles Grants;
+	TArray<FGameplayAbilitySpecHandle> PendingStartupAbilities;
+	FGameplayAbilitySpecHandle SprintHandle;
+	FGameplayAbilitySpecHandle CrouchHandle;
+	FGameplayAbilitySpecHandle VaultHandle;
+	FGameplayEffectSpecHandle StaminaDeltaSpec;
+
 	// 标记调查员已死亡并停止移动与碰撞。
 	void MarkConsumed();
 	bool bConsumed = false;
 
-	// 推进翻越动作并在结束时恢复常规移动。
-	void AdvanceVault(float DeltaSeconds);
 	// 根据冲刺状态消耗或恢复体力并更新力竭状态。
 	void UpdateStamina(float DeltaSeconds);
 	// 平滑更新蹲伏进度和镜头高度。
 	void UpdateStance(float DeltaSeconds);
-	// 根据翻越进度更新身体和镜头的位置。
-	FVector UpdateVaultPose(float DeltaSeconds);
 
 	float StanceProgress = 0.f;
 	float StanceHalfHeightDelta = 0.f;
-	float Stamina = 1.f;
 	float RecoveryRemaining = 0.f;
 	bool bSprintHeld = false;
-	bool bSprinting = false;
-	bool bExhausted = false;
-
-	bool bVaulting = false;
-	float VaultTime = 0.f;
-	FVector VaultPath[4]{};
-	FVector VaultGrip = FVector::ZeroVector;
-	FTransform VaultMeshOrigin = FTransform::Identity;
-	FQuat VaultFacing = FQuat::Identity;
-	FQuat VaultStartFacing = FQuat::Identity;
-	FQuat VaultBodyFacing = FQuat::Identity;
+	bool bOwnsExhaustionTag = false;
 };

@@ -119,20 +119,37 @@ void UUWInvestigatorAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		return;
 	}
 
+	const bool bWasMatching = bMatchingActive;
 	UpdateMatching(*Player, DeltaSeconds);
-	const FVector LocalVelocity = Player->GetActorQuat().UnrotateVector(Player->GetVelocity());
+	if (!bMatchingActive)
+	{
+		UpdateFallbackLocomotion(*Player, DeltaSeconds, bWasMatching);
+	}
+
+	// 全身和第一人称动画都需要这两个权重。
+	CrouchAlpha = Player->GetCrouchAlpha();
+	UpdateVaultAnimation(*Player, DeltaSeconds);
+}
+
+// 仅在备用动画生效时计算方向、步态和播放速率。
+void UUWInvestigatorAnimInstance::UpdateFallbackLocomotion(const AUWInvestigatorCharacter& Player,
+	float DeltaSeconds, bool bResume)
+{
+	const FVector LocalVelocity = Player.GetActorQuat().UnrotateVector(Player.GetVelocity());
 	const float Speed = LocalVelocity.Size2D();
 	if (Speed > 2.f)
 	{
 		// Preserve the last direction at rest. Both ends of the angle axis sample the same backward clip.
 		const float Target = FMath::RadiansToDegrees(FMath::Atan2(LocalVelocity.Y, LocalVelocity.X));
-		DirectionDegrees = GroundGait < 0.08f ? Target
+		DirectionDegrees = bResume || GroundGait < 0.08f ? Target
 			: FRotator::NormalizeAxis(FMath::FixedTurn(DirectionDegrees, Target, 1080.f * DeltaSeconds));
 	}
-	const float CrouchSpeed = FMath::Max(1.f, Player->GetCharacterMovement()->MaxWalkSpeedCrouched);
-	GroundGait = FMath::FInterpConstantTo(GroundGait, Player->GetGait(Speed), DeltaSeconds, 10.f);
-	CrouchGait = FMath::FInterpConstantTo(CrouchGait, FMath::Min(1.f, Speed / CrouchSpeed), DeltaSeconds, 9.f);
-	CrouchAlpha = Player->GetCrouchAlpha();
+	const float CrouchSpeed = FMath::Max(1.f, Player.GetCharacterMovement()->MaxWalkSpeedCrouched);
+	const float GroundTarget = Player.GetGait(Speed);
+	const float CrouchTarget = FMath::Min(1.f, Speed / CrouchSpeed);
+	// 从运动匹配切回时直接对齐当前速度，后续帧恢复平滑插值。
+	GroundGait = bResume ? GroundTarget : FMath::FInterpConstantTo(GroundGait, GroundTarget, DeltaSeconds, 10.f);
+	CrouchGait = bResume ? CrouchTarget : FMath::FInterpConstantTo(CrouchGait, CrouchTarget, DeltaSeconds, 9.f);
 	if (ActiveMotion)
 	{
 		// Rate follows the speed of the selected stride, including changes to BP_Investigator.
@@ -148,11 +165,15 @@ void UUWInvestigatorAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		StandingPlayRate = StrideRate(WalkWeight, StandingSpeed);
 		CrouchPlayRate = StrideRate(CrouchGait, ActiveMotion->ReferenceCrouchSpeed);
 	}
+}
 
+// 使用翻越组件的进度更新动作时间和混合权重。
+void UUWInvestigatorAnimInstance::UpdateVaultAnimation(const AUWInvestigatorCharacter& Player, float DeltaSeconds)
+{
 	// Evaluate against the collision-checked movement clock, including long frames and interrupted vaults.
-	if (Player->IsVaulting() && VaultSequence)
+	if (Player.IsVaulting() && VaultSequence)
 	{
-		const float Phase = Player->GetVaultProgress();
+		const float Phase = Player.GetVaultProgress();
 		VaultSeconds = Phase * VaultSequence->GetPlayLength();
 		VaultAlpha = FMath::SmoothStep(0.f, 0.14f, Phase) * FMath::SmoothStep(0.f, 0.14f, 1.f - Phase);
 	}
