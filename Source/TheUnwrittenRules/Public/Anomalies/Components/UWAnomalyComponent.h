@@ -1,10 +1,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "ActiveGameplayEffectHandle.h"
 #include "Anomalies/Types/UWAnomalySetup.h"
 #include "Components/ActorComponent.h"
-#include "GameplayAbilitySpecHandle.h"
+#include "GAS/Types/UWGrantedHandles.h"
 #include "GameplayTagContainer.h"
 #include "UWAnomalyComponent.generated.h"
 
@@ -56,8 +55,7 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UBehaviorTree> BehaviorTree;
 
-	TArray<FGameplayAbilitySpecHandle> Grants;
-	TArray<FActiveGameplayEffectHandle> Effects;
+	FUWGrantedHandles Grants;
 	FGameplayTag Disposition;
 	FTimerHandle PendingBehavior;
 	bool bReady = false;

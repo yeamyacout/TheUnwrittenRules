@@ -2,13 +2,11 @@
 
 #include "AbilitySystemComponent.h"
 #include "AbilitySystemInterface.h"
-#include "Abilities/GameplayAbility.h"
 #include "Anomalies/AI/UWAnomalyAIController.h"
 #include "Anomalies/Attributes/UWAnomalyAttributeSet.h"
 #include "BehaviorTree/BehaviorTree.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
-#include "GameplayEffect.h"
 #include "GAS/Types/UWAbilityGrant.h"
 #include "GAS/Types/UWEffectGrant.h"
 #include "TimerManager.h"
@@ -29,6 +27,7 @@ void UUWAnomalyComponent::InitializeAnomaly(const FUWAnomalySetup& Setup)
 	}
 	Abilities = CastChecked<IAbilitySystemInterface>(Pawn)->GetAbilitySystemComponent();
 	Abilities->InitAbilityActorInfo(Pawn, Pawn);
+	//订阅广播，当控制器发生变化时执行函数
 	Pawn->ReceiveControllerChangedDelegate.AddUniqueDynamic(this, &ThisClass::ControllerChanged);
 	if (!Pawn->HasAuthority())
 	{
@@ -41,54 +40,30 @@ void UUWAnomalyComponent::InitializeAnomaly(const FUWAnomalySetup& Setup)
 	{
 		Abilities->AddLooseGameplayTag(Disposition);
 	}
+	//ASC提供的控制Attribute的一个函数，用来修改Attribute里的一个成员
 	Abilities->SetNumericAttributeBase(UUWAnomalyAttributeSet::GetAnomalyLevelAttribute(),
 		float(FMath::Max(1, Setup.AnomalyLevel)));
 
-	// Grant the entire list first so that a passive can find other abilities regardless of row order.
+	// 先授予全部能力并应用效果，确保出生能力可以访问完整配置。
 	TArray<FGameplayAbilitySpecHandle> Startup;
 	for (const FUWAbilityGrant& Row : Setup.InitialAbilities)
 	{
-		if (!Row.Ability || Row.Ability->HasAnyClassFlags(CLASS_Abstract)
-			|| Abilities->FindAbilitySpecFromClass(Row.Ability))
-		{
-			continue;
-		}
-		const FGameplayAbilitySpecHandle Handle = Abilities->GiveAbility(
-			FGameplayAbilitySpec(Row.Ability, FMath::Max(1, Row.Level), INDEX_NONE, this));
+		const auto Handle = Grants.GiveAbility(*Abilities, this, Row.Ability, Row.Level);
 		if (!Abilities)
 		{
 			return;
 		}
-		if (Handle.IsValid())
+		if (Handle.IsValid() && Row.bActivateOnSpawn)
 		{
-			Grants.Add(Handle);
-			if (Row.bActivateOnSpawn)
-			{
-				Startup.Add(Handle);
-			}
+			Startup.Add(Handle);
 		}
 	}
-
 	for (const FUWEffectGrant& Row : Setup.InitialEffects)
 	{
-		if (!Row.Effect || Row.Effect->HasAnyClassFlags(CLASS_Abstract))
+		Grants.ApplyEffect(*Abilities, this, Row);
+		if (!Abilities)
 		{
-			continue;
-		}
-		FGameplayEffectContextHandle Context = Abilities->MakeEffectContext();
-		Context.AddSourceObject(this);
-		const auto Spec = Abilities->MakeOutgoingSpec(Row.Effect, FMath::Max(1.f, Row.Level), Context);
-		if (Spec.IsValid())
-		{
-			const auto Handle = Abilities->ApplyGameplayEffectSpecToSelf(*Spec.Data);
-			if (!Abilities)
-			{
-				return;
-			}
-			if (Handle.IsValid())
-			{
-				Effects.Add(Handle);
-			}
+			return;
 		}
 	}
 
@@ -157,18 +132,7 @@ void UUWAnomalyComponent::ShutdownAnomaly()
 	bReady = false;
 	GetWorld()->GetTimerManager().ClearTimer(PendingBehavior);
 	CastChecked<APawn>(GetOwner())->ReceiveControllerChangedDelegate.RemoveDynamic(this, &ThisClass::ControllerChanged);
-	// End only the grants owned by this component. Do not clear abilities granted by other systems.
-	for (const FGameplayAbilitySpecHandle Handle : Grants)
-	{
-		Abilities->CancelAbilityHandle(Handle);
-		Abilities->ClearAbility(Handle);
-	}
-	Grants.Reset();
-	for (const FActiveGameplayEffectHandle Handle : Effects)
-	{
-		Abilities->RemoveActiveGameplayEffect(Handle, 1);
-	}
-	Effects.Reset();
+	Grants.RemoveFrom(*Abilities);
 	if (Disposition.IsValid())
 	{
 		Abilities->RemoveLooseGameplayTag(Disposition);
