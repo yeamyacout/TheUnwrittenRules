@@ -14,50 +14,50 @@ class UAnimSequence;
 class UBlendSpace;
 class AUWInvestigatorCharacter;
 
-/** A compatible set of in-place clips. Both Blend Spaces use direction in degrees on X. */
-UCLASS(BlueprintType)
+/** 调查员的原地动作集。两个混合空间的横轴均为移动方向角。 */
+UCLASS(BlueprintType, meta=(DisplayName="调查员动作集"))
 class THEUNWRITTENRULES_API UUWInvestigatorMotionSet : public UDataAsset
 {
 	GENERATED_BODY()
 
 public:
-	// Y = 0 idle, 1 walk, 2 run.
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Motion")
+	// 纵轴数值 0、1、2 依次表示待机、行走、奔跑。
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="动作", meta=(DisplayName="站立移动混合空间"))
 	TObjectPtr<UBlendSpace> Standing;
 
-	// Y = 0 idle, 1 crouch walk.
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Motion")
+	// 纵轴数值 0、1 分别表示蹲伏待机、蹲行。
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="动作", meta=(DisplayName="蹲伏移动混合空间"))
 	TObjectPtr<UBlendSpace> Crouching;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Motion")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="动作", meta=(DisplayName="翻越动画"))
 	TObjectPtr<UAnimSequence> Vault;
 
-	// Ground speeds that match the authored strides at normal playback.
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Motion|Stride", meta=(ClampMin="1", Units="cm/s"))
+	// 动画按原速播放时与步幅匹配的地面速度。
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="动作|步幅", meta=(DisplayName="参考行走速度", ClampMin="1", Units="cm/s"))
 	float ReferenceWalkSpeed = 240.f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Motion|Stride", meta=(ClampMin="1", Units="cm/s"))
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="动作|步幅", meta=(DisplayName="参考冲刺速度", ClampMin="1", Units="cm/s"))
 	float ReferenceSprintSpeed = 470.f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Motion|Stride", meta=(ClampMin="1", Units="cm/s"))
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="动作|步幅", meta=(DisplayName="参考蹲行速度", ClampMin="1", Units="cm/s"))
 	float ReferenceCrouchSpeed = 115.f;
 
 	// 检查翻越动画和运动曲线是否齐全。
 	bool IsComplete() const;
 
-	// Normalized clip time for the required vault trajectory.
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Motion|Vault")
+	// 以归一化动画时间采样翻越轨迹。
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="动作|翻越", meta=(DisplayName="翻越根骨骼位移曲线"))
 	FRuntimeVectorCurve VaultRoot;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Motion|Vault")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="动作|翻越", meta=(DisplayName="翻越头部位移曲线"))
 	FRuntimeVectorCurve VaultHead;
 
-	// X = reach correction, Y = height correction, Z = landing correction.
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Motion|Vault")
+	// 三个分量依次修正伸手距离、高度和落地位置。
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="动作|翻越", meta=(DisplayName="翻越位移修正曲线"))
 	FRuntimeVectorCurve VaultWarp;
 
-	// Distance to the hand plant and height of the rail in the reference animation, in cm.
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Motion|Vault")
+	// 参考动画中的手部支撑距离和栏杆高度，单位为厘米。
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="动作|翻越", meta=(DisplayName="参考扶握位置"))
 	FVector2D ReferenceGrip = FVector2D::ZeroVector;
 
 	// 按翻越进度采样动作曲线。

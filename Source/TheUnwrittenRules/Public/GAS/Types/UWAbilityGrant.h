@@ -5,19 +5,19 @@
 
 class UGameplayAbility;
 
-USTRUCT(BlueprintType)
+USTRUCT(BlueprintType, meta=(DisplayName="能力授予配置"))
 struct THEUNWRITTENRULES_API FUWAbilityGrant
 {
 	GENERATED_BODY()
 
-	/** Any Gameplay Ability class. A repeated class is granted only once. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ability")
+	/** 选择要授予的能力类。相同能力类只授予一次。 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="能力", meta=(DisplayName="能力类"))
 	TSubclassOf<UGameplayAbility> Ability;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ability", meta=(ClampMin="1"))
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="能力", meta=(DisplayName="能力等级", ClampMin="1"))
 	int32 Level = 1;
 
-	/** Try once after all grants and initial effects. Leave off for tree-driven actions. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ability")
+	/** 所有能力和初始效果授予完毕后尝试激活一次。由行为树触发的能力应关闭此选项。 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="能力", meta=(DisplayName="生成时自动激活"))
 	bool bActivateOnSpawn = false;
 };

@@ -8,7 +8,7 @@
 struct FUWGrantValidation;
 
 /** 固定型和移动型怪异共用的初始配置，运行时状态由各实例的能力组件管理。 */
-UCLASS(BlueprintType, meta=(DisplayName="Anomaly Definition"))
+UCLASS(BlueprintType, meta=(DisplayName="怪异配置"))
 class THEUNWRITTENRULES_API UUWAnomalyDefinition : public UPrimaryDataAsset
 {
 	GENERATED_BODY()
@@ -21,6 +21,6 @@ public:
 	virtual EDataValidationResult IsDataValid(FDataValidationContext& Context) const override;
 #endif
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Anomaly", meta=(ShowOnlyInnerProperties))
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="怪异", meta=(DisplayName="怪异初始配置", ShowOnlyInnerProperties))
 	FUWAnomalySetup AnomalySetup;
 };

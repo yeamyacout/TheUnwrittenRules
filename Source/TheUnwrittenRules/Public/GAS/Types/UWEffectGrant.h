@@ -5,14 +5,14 @@
 
 class UGameplayEffect;
 
-USTRUCT(BlueprintType)
+USTRUCT(BlueprintType, meta=(DisplayName="效果授予配置"))
 struct THEUNWRITTENRULES_API FUWEffectGrant
 {
 	GENERATED_BODY()
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Effect")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="效果", meta=(DisplayName="效果类"))
 	TSubclassOf<UGameplayEffect> Effect;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Effect", meta=(ClampMin="1"))
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="效果", meta=(DisplayName="效果等级", ClampMin="1"))
 	float Level = 1.f;
 };
