@@ -109,7 +109,6 @@ void UUWWatchmanComponent::ControllerChanged(APawn* Pawn, AController* Previous,
 		return;
 	}
 	GetWorld()->GetTimerManager().ClearTimer(ListenTimer);
-	GetWorld()->GetTimerManager().ClearTimer(MemoryTimer);
 	Records.Reset();
 	FocusTarget.Reset();
 	State = EUWWatchmanState::Patrol;
@@ -271,15 +270,6 @@ void UUWWatchmanComponent::Refresh()
 			Chosen = &Record;
 		}
 	}
-	auto& Timers = GetWorld()->GetTimerManager();
-	if (Records.IsEmpty())
-	{
-		Timers.ClearTimer(MemoryTimer);
-	}
-	else if (!Timers.IsTimerActive(MemoryTimer))
-	{
-		Timers.SetTimer(MemoryTimer, this, &ThisClass::Refresh, 0.1f, true);
-	}
 	// 动作期间持续接收其他声源，但锁住本次目标，结束后再由黑板切换。
 	if (bActing)
 	{
@@ -293,7 +283,7 @@ void UUWWatchmanComponent::Refresh()
 	}
 	else
 	{
-		State = Timers.GetTimerRemaining(ListenTimer) > 0.f ? EUWWatchmanState::Listen : EUWWatchmanState::Patrol;
+		State = GetWorld()->GetTimerManager().GetTimerRemaining(ListenTimer) > 0.f ? EUWWatchmanState::Listen : EUWWatchmanState::Patrol;
 		BB->ClearValue(SoundKey);
 	}
 	Body->GetCharacterMovement()->MaxWalkSpeed = State == EUWWatchmanState::Hunt ? Definition->HuntSpeed

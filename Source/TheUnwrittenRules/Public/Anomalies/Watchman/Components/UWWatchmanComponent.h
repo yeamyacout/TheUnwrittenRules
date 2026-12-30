@@ -65,6 +65,10 @@ public:
 	UFUNCTION(BlueprintPure, Category="Watchman")
 	static UUWWatchmanComponent* FindWatchman(const APawn* Pawn);
 
+	// 清理过期的听觉记忆，更新目标、攻击条件和黑板。
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Watchman")
+	void Refresh();
+
 	// 为行为树选择巡逻点，无路线时留在原地倾听。
 	UFUNCTION(BlueprintCallable, Category="Watchman")
 	bool ChoosePatrolStop();
@@ -99,9 +103,6 @@ protected:
 private:
 	// 获取当前控制器所使用的黑板。
 	UBlackboardComponent* Board() const;
-	// 行为树就绪及听觉记忆变化时清理过期记录并更新黑板。
-	UFUNCTION()
-	void Refresh();
 	// 检查有效目标是否在指定近身距离内且没有遮挡。
 	bool WithinReach(const AActor* Target, float Radius) const;
 	// 播放带距离衰减的警棍声音。
@@ -129,7 +130,6 @@ private:
 	TMap<TWeakObjectPtr<AActor>, FUWWatchmanRecord> Records;
 	TWeakObjectPtr<AActor> FocusTarget;
 	TWeakObjectPtr<AUWWatchmanEchoZone> EchoZone;
-	FTimerHandle MemoryTimer;
 	FTimerHandle ListenTimer;
 	FTimerHandle EchoTimer;
 	FTimerHandle RevivalTimer;

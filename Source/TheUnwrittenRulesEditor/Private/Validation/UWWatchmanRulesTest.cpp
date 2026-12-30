@@ -13,6 +13,7 @@
 #include "Anomalies/Watchman/UWWatchmanEchoZone.h"
 #include "AssetCompilingManager.h"
 #include "BehaviorTree/BlackboardComponent.h"
+#include "BrainComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -175,7 +176,19 @@ bool FUWWatchmanRulesTest::RunTest(const FString& Parameters)
 	Step(.2f);
 	TestTrue(TEXT("A fresh marked source can draw the hunt away from an old remote trail"),
 		Rule->State == EState::Hunt && BB->GetValueAsObject(TEXT("Target")) == B);
+
+	// 暂停行为树后静默接近，只有恢复服务后才应切换目标。
+	auto* Brain = AI->GetBrainComponent();
+	if (!TestNotNull(TEXT("Watchman has a brain to pause"), Brain))
+	{
+		return false;
+	}
+	Brain->PauseLogic(TEXT("Verify Watchman memory service pause"));
 	A->SetActorLocation(Body->GetActorLocation() + FVector(260, 0, 0));
+	Step(.25f);
+	TestTrue(TEXT("Paused tree keeps the previous target while another approaches silently"),
+		Brain->IsPaused() && BB->GetValueAsObject(TEXT("Target")) == B);
+	Brain->ResumeLogic(TEXT("Resume Watchman memory service"));
 	Step(.2f);
 	TestTrue(TEXT("Unobstructed breathing takes precedence over a distant noise"),
 		BB->GetValueAsObject(TEXT("Target")) == A && BB->GetValueAsVector(TEXT("LastHeardLocation")).Equals(A->GetActorLocation(), 1.));
