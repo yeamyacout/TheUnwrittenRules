@@ -7,7 +7,7 @@
 
 namespace UWWatchmanActions = UWGameplayTags::Ability::Anomaly::Watchman;
 
-// 拒绝没有有效违规记录或目标已离开的攻击。
+// 按实际接触或听觉记录检查目标能否触发本次动作。
 bool UUWWatchmanAbility::CanActivateAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
 	const FGameplayTagContainer* SourceTags, const FGameplayTagContainer* TargetTags, FGameplayTagContainer* OptionalRelevantTags) const
 {
@@ -37,7 +37,7 @@ void UUWWatchmanAbility::StrikeWarning()
 	}
 }
 
-// 用本帧实际命中的对象做裁决，未标记者不消耗其他目标的记录。
+// 用警棍实际命中的对象做裁决，每个目标独立核对攻击资格。
 EUWAnomalyConflictResult UUWWatchmanAbility::ResolveBatonStrike(const FGameplayEventData& Payload)
 {
 	if (!IsActive() || !Rule.IsValid() || !GetAssetTags().HasTagExact(UWWatchmanActions::Execute))

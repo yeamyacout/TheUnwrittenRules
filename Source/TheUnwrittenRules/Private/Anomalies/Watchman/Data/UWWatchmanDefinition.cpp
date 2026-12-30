@@ -41,7 +41,7 @@ void UUWWatchmanDefinition::ValidateSetup(FUWGrantValidation& Issues) const
 		Issues.Errors.Add(TEXT("Walk hearing radius must be finite and non-negative."));
 	}
 	for (const float Value : { HearingRadius, ListeningRadius, NoiseThreshold, MergeInterval, WarningGrace,
-		WarningWindow, LoseTrailAfter, BreathRadius, PatrolSpeed, AlertSpeed, HuntSpeed, ListenMin, ListenMax,
+		WarningWindow, LoseTrailAfter, BreathRadius, InvestigationBreathRadius, PatrolSpeed, AlertSpeed, HuntSpeed, ListenMin, ListenMax,
 		SwingRadius, EchoDelay, WakeThreshold, WakeRadius, RevivalDelay, BatonLoudness, BatonRange })
 	{
 		if (!FMath::IsFinite(Value) || Value <= 0.f)

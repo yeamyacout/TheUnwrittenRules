@@ -21,9 +21,11 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
 #include "Framework/UWGameMode.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerStart.h"
 #include "GameFramework/WorldSettings.h"
+#include "Gameplay/Combat/UWAnimNotifyState_MeleeTrace.h"
 #include "Gameplay/Noise/UWNoiseLibrary.h"
 #include "GameplayTags/UWGameplayTags.h"
 #include "Misc/AutomationTest.h"
@@ -33,7 +35,7 @@
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FUWWatchmanRulesTest, "TheUnwrittenRules.Anomalies.Watchman.Rules",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-// 只从听觉入口触发真实的行为树、能力与动画通知，验证追猎和回声弱点。
+// 用听觉和真实身体接触触发行为树、能力与动画通知，验证挥棍和回声弱点。
 bool FUWWatchmanRulesTest::RunTest(const FString& Parameters)
 {
 	using EState = EUWWatchmanState;
@@ -145,10 +147,22 @@ bool FUWWatchmanRulesTest::RunTest(const FString& Parameters)
 	Sound(A, .1f);
 	Step(.2f);
 	TestFalse(TEXT("No warning from self or faint steps"), BB->GetValueAsBool(TEXT("Acting")) || BB->GetValueAsObject(TEXT("Target")));
-	// 静听时应能分辨 31 米外的冲刺，声源本身仍受 32 米的上限约束。
-	A->SetActorLocation(FVector(3100, 0, 90));
-	UUWNoiseLibrary::ReportGameplayNoise(A, A->GetActorLocation(), UWGameplayTags::Noise::Movement::Sprint, .8f, 3200.f);
-	Step(.17f);
+	// 用当前静听半径和声源传播上限的较小值，检查边界内外的听觉反应。
+	constexpr float SprintRange = 3200.f;
+	const float AudibleRange = FMath::Min(DA->ListeningRadius, SprintRange);
+	AddInfo(FString::Printf(TEXT("Watchman radii: patrol %.0f, listen %.0f, audible sprint %.0f cm"),
+		DA->HearingRadius, DA->ListeningRadius, AudibleRange));
+	// 在给定距离发送一次相同强度的冲刺声。
+	auto SprintAt = [&](float Range)
+	{
+		A->SetActorLocation(Body->GetActorLocation() + FVector(Range, 0, 0));
+		UUWNoiseLibrary::ReportGameplayNoise(A, A->GetActorLocation(), UWGameplayTags::Noise::Movement::Sprint, .8f, SprintRange);
+		Step(.17f);
+	};
+	SprintAt(AudibleRange + 100.f);
+	TestTrue(TEXT("A sprint outside the configured audible range is ignored"),
+		Rule->State == EState::Listen && !BB->GetValueAsObject(TEXT("Target")));
+	SprintAt(AudibleRange - 100.f);
 	TestTrue(TEXT("First violation starts the warning montage without a kill"),
 		Rule->State == EState::Alert && Body->Abilities->HasMatchingGameplayTag(Tags::Warning)
 		&& Mesh->GetAnimInstance() && Mesh->GetAnimInstance()->Montage_IsPlaying(DA->WarningMontage));
@@ -208,11 +222,11 @@ bool FUWWatchmanRulesTest::RunTest(const FString& Parameters)
 	const auto ImpactTag = UWGameplayTags::Event::Watchman::BatonImpact.GetTag();
 	TArray<AActor*> Contacts;
 	// 从真实 GAS 事件收集接触对象，检查同一棍的跨帧去重和后续命中。
-	const auto Observer = Body->Abilities->GenericGameplayEventCallbacks.FindOrAdd(ImpactTag).AddLambda(
-		[&Contacts](const FGameplayEventData* Event)
-		{
-			Contacts.Append(UAbilitySystemBlueprintLibrary::GetActorsFromTargetData(Event->TargetData, 0));
-		});
+	const auto CollectContacts = [&Contacts](const FGameplayEventData* Event)
+	{
+		Contacts.Append(UAbilitySystemBlueprintLibrary::GetActorsFromTargetData(Event->TargetData, 0));
+	};
+	const auto Observer = Body->Abilities->GenericGameplayEventCallbacks.FindOrAdd(ImpactTag).AddLambda(CollectContacts);
 	const int32 SwingFrames = FMath::CeilToInt(60.f * DA->ExecutionMontage->GetPlayLength() / DA->ExecutionMontage->RateScale);
 	for (int32 Frame = 0; Frame < SwingFrames && Rule->State == EState::Execute && Contacts.IsEmpty(); ++Frame)
 	{
@@ -274,12 +288,107 @@ bool FUWWatchmanRulesTest::RunTest(const FString& Parameters)
 	Wall = Block(Door, FVector(4, 220, 170));
 	Step(DA->ExecutionMontage->GetPlayLength());
 	TestTrue(TEXT("Closing a door during a swing prevents the impact"), !Player->IsConsumed() && Rule->State == EState::Hunt);
+	// 只采样蒙太奇定义的攻击区间，忽略收棍和待机时的低点。
+	const auto* Window = DA->ExecutionMontage->Notifies.FindByPredicate([](const FAnimNotifyEvent& Event)
+	{
+		return Event.NotifyStateClass && Event.NotifyStateClass->IsA<UUWAnimNotifyState_MeleeTrace>();
+	});
+	if (!TestNotNull(TEXT("Baton attack window"), Window)) return false;
+	// 记录真正的挥棍和轨迹命中，避免用处决结果掩盖动画没打中或重复命中的问题。
+	auto CheckStrike = [&](AUWInvestigatorCharacter* Victim, const FString& Posture)
+	{
+		Contacts.Reset();
+		const auto HitObserver = Body->Abilities->GenericGameplayEventCallbacks.FindOrAdd(ImpactTag).AddLambda(CollectContacts);
+		const double Distance = FVector::Dist2D(Body->GetActorLocation(), Victim->GetActorLocation());
+		const double Top = Victim->GetActorLocation().Z + Victim->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+		bool bSwing = false;
+		double LowestTip = TNumericLimits<double>::Max();
+		for (int32 Frame = 0; Frame < 27; ++Frame)
+		{
+			Test.TickTestWorld(1.f / 60.f);
+			if (Rule->State == EState::Execute && Mesh->GetAnimInstance()->Montage_IsPlaying(DA->ExecutionMontage))
+			{
+				bSwing = true;
+				const float Position = Mesh->GetAnimInstance()->Montage_GetPosition(DA->ExecutionMontage);
+				if (Stick && Position >= Window->GetTriggerTime() && Position <= Window->GetEndTriggerTime())
+				{
+					LowestTip = FMath::Min(LowestTip, Stick->GetSocketLocation(TEXT("BatonTip")).Z);
+				}
+			}
+		}
+		Body->Abilities->GenericGameplayEventCallbacks.FindChecked(ImpactTag).Remove(HitObserver);
+		AddInfo(FString::Printf(TEXT("%s at %.0f cm, capsule top %.0f, lowest active tip %.0f, contacts %d"),
+			*Posture, Distance, Top, LowestTip, Contacts.Num()));
+		TestTrue(Posture + TEXT(" is within the visible descending arc"), LowestTip <= Top);
+		TestTrue(Posture + TEXT(" triggers the actual execution montage"), bSwing);
+		TestTrue(Posture + TEXT(" receives exactly one traced baton hit"), Contacts.Num() == 1 && Contacts[0] == Victim);
+		TestTrue(Posture + TEXT(" is killed within 450 ms including acquisition"), Victim->IsConsumed());
+		Step(2.5f);
+		TestTrue(TEXT("A new investigator starts free of the previous mark"),
+			IsValid(PC->GetPawn()) && PC->GetPawn() != Victim && BB->GetValueAsObject(TEXT("Target")) == nullptr);
+	};
 	Wall->Destroy();
-	Step(.45f);
-	TestTrue(TEXT("A clear target is killed at the accelerated impact within 450 ms including acquisition"), Player->IsConsumed());
-	Step(2.5f);
-	TestTrue(TEXT("A new investigator starts free of the previous mark"),
-		IsValid(PC->GetPawn()) && PC->GetPawn() != Player && BB->GetValueAsObject(TEXT("Target")) == nullptr);
+	CheckStrike(Player, TEXT("Standing investigator"));
+
+	// 先让新调查员违规，再用真实蹲伏输入压低胶囊。移动到近身和起手边缘时保持双脚落地。
+	for (const float Range : { 85.f, DA->SwingRadius - 2.f })
+	{
+		auto* Low = Cast<AUWInvestigatorCharacter>(PC->GetPawn());
+		if (!TestNotNull(TEXT("Respawned investigator"), Low)) return false;
+		Sound(Low);
+		Step(DA->WarningGrace + DA->WarningMontage->GetPlayLength());
+		Sound(Low);
+		Step(.2f);
+		const float StandingHalfHeight = Low->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+		Low->SetAbilityInput(UWGameplayTags::Input::Crouch, true);
+		Step(.3f);
+		TestTrue(TEXT("The live marked investigator actually crouches outside melee range"),
+			Low->bIsCrouched && Low->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() < StandingHalfHeight
+			&& Rule->State == EState::Hunt && BB->GetValueAsObject(TEXT("Target")) == Low);
+		const FVector Base = Body->GetActorLocation();
+		Low->SetActorLocation(FVector(Base.X + Range, Base.Y, Low->GetActorLocation().Z));
+		CheckStrike(Low, TEXT("Crouching investigator"));
+	}
+	// 从侧面用调查员胶囊真实扫到巡夜人，靠近但没有阻挡碰撞时不得出棍。
+	auto TouchBody = [&](AUWInvestigatorCharacter* Visitor)
+	{
+		FVector Center = Body->GetActorLocation();
+		Center.Z = Visitor->GetActorLocation().Z;
+		const double Radius = Body->GetCapsuleComponent()->GetScaledCapsuleRadius()
+			+ Visitor->GetCapsuleComponent()->GetScaledCapsuleRadius();
+		Visitor->SetActorLocation(Center + FVector(0, Radius + 12., 0));
+		Step(.05f);
+		TestFalse(TEXT("A gap between the capsules is not contact"), Rule->State == EState::Execute);
+		FHitResult Contact;
+		Visitor->SetActorLocation(Center, true, &Contact);
+		return Contact.bBlockingHit && Contact.GetActor() == Body;
+	};
+	TestFalse(TEXT("The Watchman does not add a character push force"), Body->GetCharacterMovement()->bEnablePhysicsInteraction);
+	auto* Visitor = Cast<AUWInvestigatorCharacter>(PC->GetPawn());
+	if (!Visitor || !TestTrue(TEXT("Swept capsule touches the Watchman"), TouchBody(Visitor))) return false;
+	Step(.12f);
+	TestTrue(TEXT("Touch starts a real swing immediately without warning or instant damage"),
+		Rule->State == EState::Execute && Body->Abilities->HasMatchingGameplayTag(Tags::Executing)
+		&& BB->GetValueAsObject(TEXT("Target")) == Visitor && !BB->GetValueAsBool(TEXT("NeedsWarning"))
+		&& !Visitor->IsConsumed());
+	Visitor->SetActorLocation(FVector(600, 0, 100));
+	Step(DA->ExecutionMontage->GetPlayLength() + .25f);
+	TestTrue(TEXT("Dodging a contact swing leaves no artificial hunt or warning"),
+		!Visitor->IsConsumed() && !BB->GetValueAsObject(TEXT("Target")) && Rule->State != EState::Hunt);
+	Visitor->SetAbilityInput(UWGameplayTags::Input::Crouch, true);
+	Step(.25f);
+	if (!TestTrue(TEXT("A silent crouching player touches the Watchman"), Visitor->bIsCrouched && TouchBody(Visitor))) return false;
+	CheckStrike(Visitor, TEXT("Crouched contact"));
+
+	// 敲棍过程中发生接触应取消警告并立即改用处决能力。
+	Visitor = Cast<AUWInvestigatorCharacter>(PC->GetPawn());
+	if (!TestNotNull(TEXT("Fresh investigator for warning interruption"), Visitor)) return false;
+	Sound(Visitor);
+	Step(.12f);
+	TestTrue(TEXT("Warning is active before contact"), Rule->State == EState::Alert && BB->GetValueAsBool(TEXT("Acting")));
+	if (!TestTrue(TEXT("Contact during warning"), TouchBody(Visitor))) return false;
+	CheckStrike(Visitor, TEXT("Contact interrupts warning"));
+
 	// 站在同一区域等警戒结束仍保留回声，但离开就清零。
 	auto* Zone = World->SpawnActor<AUWWatchmanEchoZone>(ZoneClass, Body->GetActorLocation(), FRotator::ZeroRotator);
 	Step(.1f);

@@ -89,6 +89,8 @@ void UUWWatchmanComponent::Died(AActor* Killer)
 	auto* Body = GetOwner<AUWAnomalyCharacter>();
 	GetWorld()->GetTimerManager().ClearAllTimersForObject(this);
 	Records.Reset();
+	ContactTarget.Reset();
+	ImpactLocation.Reset();
 	FocusTarget.Reset();
 	bActing = false;
 	bPermanentlyDead = Killer == Body;

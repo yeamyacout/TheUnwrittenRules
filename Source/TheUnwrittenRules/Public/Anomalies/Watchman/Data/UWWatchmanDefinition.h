@@ -46,6 +46,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="无眼巡夜人|听觉", meta=(DisplayName="近身呼吸感知半径", ClampMin="0.01", Units="cm"))
 	float BreathRadius = 320.0f;
 
+	/** 仅在到达物品声源后的静听期内生效，站立和蹲伏均可被听见。 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="无眼巡夜人|听觉", meta=(DisplayName="调查静听呼吸半径", ClampMin="0.01", Units="cm"))
+	float InvestigationBreathRadius = 200.0f;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="无眼巡夜人|移动", meta=(DisplayName="巡逻速度", ClampMin="0.01", Units="cm/s"))
 	float PatrolSpeed = 120.0f;
 

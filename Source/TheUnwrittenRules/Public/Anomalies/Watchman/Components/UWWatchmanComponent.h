@@ -21,7 +21,9 @@ enum class EUWWatchmanState : uint8
 	Listen,
 	Alert,
 	Hunt,
-	Execute
+	Execute,
+	Investigate UMETA(DisplayName="调查物品声源"),
+	InvestigateListen UMETA(DisplayName="到达声源后静听")
 };
 
 /** 每个责任人独立计时。未实际敲棍前不能升级为追猎。 */
@@ -77,6 +79,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Watchman")
 	void StartListening();
 
+	// 仅在行为树确认抵达物品声源后开始近距离静听。
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Watchman")
+	void ArriveAtImpact();
+
+	// 结束本次静听或放弃不可达的落点。
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Watchman")
+	void AbandonImpact();
+
 	// 从数据资产已授予的能力中启动指定动作。
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Watchman")
 	bool TryWatchmanAbility(FGameplayTag ActionTag);
@@ -85,7 +95,7 @@ public:
 	bool CanStart(bool bExecute) const;
 	// 锁定本次动作的目标并返回动作蒙太奇。
 	UAnimMontage* BeginAction(bool bExecute);
-	// 只消耗实际被警棍扫中且仍有标记的目标记录。
+	// 核对实际被警棍扫中的目标，消耗本次接触或标记资格。
 	bool ConsumeStrikeTarget(AActor* Target);
 	// 记录本次警告并让同一区域内的回声产生反噬。
 	void Knock();
@@ -103,8 +113,20 @@ protected:
 private:
 	// 获取当前控制器所使用的黑板。
 	UBlackboardComponent* Board() const;
+	// 身体实际碰到调查员时，交给行为树优先发起一次挥棍。
+	UFUNCTION()
+	void OnBodyHit(UPrimitiveComponent* HitComponent, AActor* Other, UPrimitiveComponent* OtherComponent,
+		FVector NormalImpulse, const FHitResult& Hit);
+	// 更新记忆和黑板，复用本次碰撞回调刚验证的目标。
+	void RefreshTargets(AActor* ValidatedContact);
+	// 本次接触对象或仍有追猎标记的对象才可参与挥棍裁决。
+	bool CanStrike(AActor* Target) const;
+	// 记录可归责的声音，首次违规与警告后的重复违规共用同一套时限。
+	bool RecordNoise(AActor* Source, const FVector& Location, double Now);
+	// 仅在调查静听期间从附近的存活调查员中辨认呼吸。
+	void ListenForBreathing(double Now);
 	// 检查有效目标是否在指定近身距离内且没有遮挡。
-	bool WithinReach(const AActor* Target, float Radius) const;
+	bool WithinReach(const AActor* Target, float Radius, double* OutDistanceSquared = nullptr) const;
 	// 播放带距离衰减的警棍声音。
 	void PlayBatonSound(USoundBase* Sound) const;
 	// 收到一次真实的回声后尝试弱点处决。
@@ -128,7 +150,9 @@ private:
 	TObjectPtr<UStaticMeshComponent> Baton;
 
 	TMap<TWeakObjectPtr<AActor>, FUWWatchmanRecord> Records;
+	TOptional<FVector> ImpactLocation;
 	TWeakObjectPtr<AActor> FocusTarget;
+	TWeakObjectPtr<AActor> ContactTarget;
 	TWeakObjectPtr<AUWWatchmanEchoZone> EchoZone;
 	FTimerHandle ListenTimer;
 	FTimerHandle EchoTimer;

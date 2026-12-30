@@ -2,16 +2,19 @@
 
 #include "AbilitySystemComponent.h"
 #include "AIController.h"
+#include "AISystem.h"
 #include "Animation/AnimMontage.h"
 #include "Anomalies/Base/UWAnomalyCharacter.h"
 #include "Anomalies/Components/UWAnomalyComponent.h"
 #include "Anomalies/Conflict/UWAnomalyConflictResolver.h"
 #include "Anomalies/Watchman/Data/UWWatchmanDefinition.h"
 #include "BehaviorTree/BlackboardComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "Gameplay/Patrol/UWPatrolRoute.h"
 #include "GameplayTags/UWGameplayTags.h"
 #include "Player/UWInvestigatorCharacter.h"
@@ -57,6 +60,7 @@ void UUWWatchmanComponent::BeginPlay()
 	{
 		Body->AnomalyComponent->OnAnomalyReady.AddUniqueDynamic(this, &ThisClass::Refresh);
 		Body->AnomalyComponent->OnAnomalyDeath.AddUniqueDynamic(this, &ThisClass::Died);
+		Body->GetCapsuleComponent()->OnComponentHit.AddUniqueDynamic(this, &ThisClass::OnBodyHit);
 		Body->OnActorEndOverlap.AddUniqueDynamic(this, &ThisClass::LeftZone);
 		Body->ReceiveControllerChangedDelegate.AddUniqueDynamic(this, &ThisClass::ControllerChanged);
 	}
@@ -70,10 +74,12 @@ void UUWWatchmanComponent::EndPlay(const EEndPlayReason::Type Reason)
 	{
 		Body->AnomalyComponent->OnAnomalyReady.RemoveDynamic(this, &ThisClass::Refresh);
 		Body->AnomalyComponent->OnAnomalyDeath.RemoveDynamic(this, &ThisClass::Died);
+		Body->GetCapsuleComponent()->OnComponentHit.RemoveDynamic(this, &ThisClass::OnBodyHit);
 		Body->OnActorEndOverlap.RemoveDynamic(this, &ThisClass::LeftZone);
 		Body->ReceiveControllerChangedDelegate.RemoveDynamic(this, &ThisClass::ControllerChanged);
 	}
 	Records.Reset();
+	ContactTarget.Reset();
 	Super::EndPlay(Reason);
 }
 
@@ -110,6 +116,8 @@ void UUWWatchmanComponent::ControllerChanged(APawn* Pawn, AController* Previous,
 	}
 	GetWorld()->GetTimerManager().ClearTimer(ListenTimer);
 	Records.Reset();
+	ContactTarget.Reset();
+	ImpactLocation.Reset();
 	FocusTarget.Reset();
 	State = EUWWatchmanState::Patrol;
 	if (Definition)
@@ -155,7 +163,58 @@ void UUWWatchmanComponent::StartListening()
 	}
 }
 
-// 由听觉回调提交责任人和发声位置，按来源独立记账。
+// 行为树的寻路任务成功后才开始计时，行走时间不占用静听时间。
+void UUWWatchmanComponent::ArriveAtImpact()
+{
+	if (State != EUWWatchmanState::Investigate || !ImpactLocation.IsSet()) return;
+	// 落点调查取代旧的远处线索，保留警告和标记的剩余时间。
+	for (auto& Pair : Records)
+	{
+		Pair.Value.LastLocation = FAISystem::InvalidLocation;
+	}
+	GetWorld()->GetTimerManager().SetTimer(ListenTimer, this, &ThisClass::AbandonImpact,
+		FMath::FRandRange(Definition->ListenMin, Definition->ListenMax), false);
+	Refresh();
+}
+
+// 静听结束或无法到达时撤销声源，保留仍然有效的个人违规记录。
+void UUWWatchmanComponent::AbandonImpact()
+{
+	if (!ImpactLocation.IsSet()) return;
+	GetWorld()->GetTimerManager().ClearTimer(ListenTimer);
+	ImpactLocation.Reset();
+	Refresh();
+}
+
+// 身体碰撞只授权本次挥棍，不把接触写进听觉违规记录。
+void UUWWatchmanComponent::OnBodyHit(UPrimitiveComponent* HitComponent, AActor* Other,
+	UPrimitiveComponent* OtherComponent, FVector NormalImpulse, const FHitResult& Hit)
+{
+	auto* Player = Cast<AUWInvestigatorCharacter>(Other);
+	if (!Player || OtherComponent != Player->GetCapsuleComponent()
+		|| State == EUWWatchmanState::Execute || ContactTarget.IsValid()) return;
+
+	auto* Body = GetOwner<AUWAnomalyCharacter>();
+	if (!Body->AnomalyComponent->IsAnomalyReady() || !Board()
+		|| !FUWAnomalyConflictResolver::IsValidTarget(Body, Player)
+		|| !WithinReach(Player, Definition->SwingRadius)) return;
+
+	ContactTarget = Player;
+	ImpactLocation.Reset();
+	GetWorld()->GetTimerManager().ClearTimer(ListenTimer);
+	if (bActing)
+	{
+		// 打断敲棍，警告能力结束时会通过 FinishAction 重新选择目标。
+		FGameplayTagContainer Warning(UWGameplayTags::Ability::Anomaly::Watchman::Warn);
+		Body->Abilities->CancelAbilities(&Warning);
+	}
+	else
+	{
+		RefreshTargets(Player);
+	}
+}
+
+// 物品只提供待调查的位置，直接声音才会进入违规记录。
 void UUWWatchmanComponent::Hear(AActor* Source, const FVector& Location, float Loudness, FName NoiseTag)
 {
 	auto* Body = GetOwner<AUWAnomalyCharacter>();
@@ -186,11 +245,31 @@ void UUWWatchmanComponent::Hear(AActor* Source, const FVector& Location, float L
 		? Definition->WalkHearingRadius > 0.f && FVector::DistSquared(Location, Body->GetNavAgentLocation())
 			<= FMath::Square(FMath::Min(Range, Definition->WalkHearingRadius))
 		: Loudness >= Definition->NoiseThreshold && FVector::DistSquared(Location, Body->GetActorLocation()) <= FMath::Square(Range);
-	if (!Body->AnomalyComponent->IsAnomalyReady() || !bHeard
-		|| !FUWAnomalyConflictResolver::IsValidTarget(Body, Source))
+	if (!Body->AnomalyComponent->IsAnomalyReady() || !bHeard) return;
+	if (NoiseTag == UWGameplayTags::Noise::Interaction::Impact.GetTag().GetTagName())
 	{
-		return;
+		if (State == EUWWatchmanState::Execute) return;
+		ImpactLocation = Location;
 	}
+	else
+	{
+		if (!FUWAnomalyConflictResolver::IsValidTarget(Body, Source) || !RecordNoise(Source, Location, Now)) return;
+		// 落点附近的脚步不能中断正在进行的静听，否则宽限期内走一步就能掩盖持续的呼吸。
+		if (ImpactLocation.IsSet() && GetWorld()->GetTimerManager().IsTimerActive(ListenTimer)
+			&& Source->IsA<AUWInvestigatorCharacter>() && WithinReach(Source, Definition->InvestigationBreathRadius))
+		{
+			Refresh();
+			return;
+		}
+		ImpactLocation.Reset();
+	}
+	GetWorld()->GetTimerManager().ClearTimer(ListenTimer);
+	Refresh();
+}
+
+// 只有实际敲棍且宽限期已过，新的违规才会升级为追猎。
+bool UUWWatchmanComponent::RecordNoise(AActor* Source, const FVector& Location, double Now)
+{
 	auto& Record = Records.FindOrAdd(Source);
 	if (Now >= Record.Expiry)
 	{
@@ -199,7 +278,7 @@ void UUWWatchmanComponent::Hear(AActor* Source, const FVector& Location, float L
 	}
 	else if (Now - Record.LastNoise < Definition->MergeInterval)
 	{
-		return;
+		return false;
 	}
 	Record.LastNoise = Now;
 	Record.LastLocation = Location;
@@ -208,16 +287,39 @@ void UUWWatchmanComponent::Hear(AActor* Source, const FVector& Location, float L
 		Record.bMarked = true;
 		Record.Expiry = Now + Definition->LoseTrailAfter;
 	}
-	GetWorld()->GetTimerManager().ClearTimer(ListenTimer);
-	Refresh();
+	return true;
+}
+
+// 静听只检查实际在场的调查员。警告动作期间继续听，宽限结束后重新确认距离和遮挡。
+void UUWWatchmanComponent::ListenForBreathing(double Now)
+{
+	for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		auto* PC = It->Get();
+		auto* Player = PC ? Cast<AUWInvestigatorCharacter>(PC->GetPawn()) : nullptr;
+		if (!Player || !FUWAnomalyConflictResolver::IsValidTarget(GetOwner(), Player)) continue;
+		const auto* Record = Records.Find(Player);
+		if (Record && Now < Record->Expiry && (Record->bMarked || Record->WarnedAt < 0
+			|| Now < Record->WarnedAt + Definition->WarningGrace)) continue;
+		if (WithinReach(Player, Definition->InvestigationBreathRadius))
+		{
+			RecordNoise(Player, Player->GetActorLocation(), Now);
+		}
+	}
 }
 
 // 呼吸和接触只在近身范围内生效，墙壁和关闭的门会挡住处决。
-bool UUWWatchmanComponent::WithinReach(const AActor* Target, float Radius) const
+bool UUWWatchmanComponent::WithinReach(const AActor* Target, float Radius, double* OutDistanceSquared) const
 {
 	const FVector From = GetOwner()->GetActorLocation();
 	const FVector To = Target->GetActorLocation();
-	if (FVector::DistSquared(From, To) > FMath::Square(Radius))
+	// 角色按脚底量距，蹲下不会改变起手距离。视线仍从身体中心检测门墙。
+	const auto* Character = Cast<ACharacter>(Target);
+	const double DistanceSquared = Character
+		? FVector::DistSquared(GetOwner<AUWAnomalyCharacter>()->GetNavAgentLocation(), Character->GetNavAgentLocation())
+		: FVector::DistSquared(From, To);
+	if (OutDistanceSquared) *OutDistanceSquared = DistanceSquared;
+	if (DistanceSquared > FMath::Square(Radius))
 	{
 		return false;
 	}
@@ -226,8 +328,14 @@ bool UUWWatchmanComponent::WithinReach(const AActor* Target, float Radius) const
 	return !GetWorld()->LineTraceTestByChannel(From, To, ECC_Visibility, Query);
 }
 
-// 清理过期记录，仅在追猎目标进入呼吸距离时获取近身位置。
+// 行为树、定时器和能力回调都重新核对接触对象。
 void UUWWatchmanComponent::Refresh()
+{
+	RefreshTargets(nullptr);
+}
+
+// 更新听觉记忆，优先处理仍可出手的身体接触。
+void UUWWatchmanComponent::RefreshTargets(AActor* ValidatedContact)
 {
 	using namespace UW::Watchman;
 	auto* Body = GetOwner<AUWAnomalyCharacter>();
@@ -237,26 +345,44 @@ void UUWWatchmanComponent::Refresh()
 		return;
 	}
 	const double Now = GetWorld()->GetTimeSeconds();
-	AActor* Best = nullptr;
+	auto& Timers = GetWorld()->GetTimerManager();
+	const bool bListening = Timers.GetTimerRemaining(ListenTimer) > 0.f;
+	if (ImpactLocation.IsSet() && bListening) ListenForBreathing(Now);
+	auto* Contact = bActing ? nullptr : ContactTarget.Get();
+	if (Contact && Contact != ValidatedContact && (!FUWAnomalyConflictResolver::IsValidTarget(Body, Contact)
+		|| !WithinReach(Contact, Definition->SwingRadius)))
+	{
+		ContactTarget.Reset();
+		Contact = nullptr;
+	}
+	AActor* Best = Contact;
 	const FUWWatchmanRecord* Chosen = nullptr;
 	int32 Priority = -1;
-	bool bCanSwing = false;
+	bool bCanSwing = Contact != nullptr;
 	for (auto It = Records.CreateIterator(); It; ++It)
 	{
 		auto* Target = It.Key().Get();
 		auto& Record = It.Value();
-		if (!FUWAnomalyConflictResolver::IsValidTarget(Body, Target) || Now >= Record.Expiry)
+		const bool bContact = Contact && Target == Contact;
+		if (Now >= Record.Expiry || (!bContact && !FUWAnomalyConflictResolver::IsValidTarget(Body, Target)))
 		{
 			It.RemoveCurrent();
 			continue;
 		}
-		const bool bBreathing = Record.bMarked && WithinReach(Target, Definition->BreathRadius);
-		bool bNear = false;
+		double DistanceSquared = 0.;
+		const bool bBreathing = Record.bMarked && (bContact || WithinReach(Target, Definition->BreathRadius, &DistanceSquared));
 		if (bBreathing)
 		{
 			Record.LastLocation = Target->GetActorLocation();
-			bNear = FVector::DistSquared(Body->GetActorLocation(), Record.LastLocation) <= FMath::Square(Definition->SwingRadius);
 			Record.Expiry = Now + Definition->LoseTrailAfter;
+		}
+		// 动作锁定或已确定接触目标时只维护记忆，不再比较其他目标。
+		if (bActing || Contact) continue;
+		const bool bNear = bBreathing && DistanceSquared <= FMath::Square(Definition->SwingRadius);
+		// 物品能引开只掌握旧位置的巡夜人，不能盖过已听见的近身呼吸或待执行的警告。
+		if (!bBreathing && Record.WarnedAt >= 0 && (ImpactLocation.IsSet() || !FAISystem::IsValidLocation(Record.LastLocation)))
+		{
+			continue;
 		}
 		// 先处理能出手的标记者，再听近身呼吸；远处同级声源按最新声音选取。
 		const int32 Rank = Record.bMarked ? (bNear ? 4 : bBreathing ? 3 : 2) : (Record.WarnedAt < 0 ? 1 : 0);
@@ -270,24 +396,31 @@ void UUWWatchmanComponent::Refresh()
 			Chosen = &Record;
 		}
 	}
-	// 动作期间持续接收其他声源，但锁住本次目标，结束后再由黑板切换。
-	if (bActing)
-	{
-		return;
-	}
+	if (bActing) return;
 	FocusTarget = Best;
-	if (Chosen)
+	if (Best)
 	{
-		State = Chosen->bMarked ? EUWWatchmanState::Hunt : EUWWatchmanState::Alert;
-		BB->SetValueAsVector(SoundKey, Chosen->LastLocation);
+		const bool bHunt = bCanSwing || (Chosen && Chosen->bMarked);
+		if (bHunt && ImpactLocation.IsSet())
+		{
+			ImpactLocation.Reset();
+			Timers.ClearTimer(ListenTimer);
+		}
+		State = bHunt ? EUWWatchmanState::Hunt : EUWWatchmanState::Alert;
+		BB->SetValueAsVector(SoundKey, Chosen ? Chosen->LastLocation : Best->GetActorLocation());
+	}
+	else if (ImpactLocation.IsSet())
+	{
+		State = bListening ? EUWWatchmanState::InvestigateListen : EUWWatchmanState::Investigate;
+		BB->SetValueAsVector(SoundKey, ImpactLocation.GetValue());
 	}
 	else
 	{
-		State = GetWorld()->GetTimerManager().GetTimerRemaining(ListenTimer) > 0.f ? EUWWatchmanState::Listen : EUWWatchmanState::Patrol;
+		State = bListening ? EUWWatchmanState::Listen : EUWWatchmanState::Patrol;
 		BB->ClearValue(SoundKey);
 	}
 	Body->GetCharacterMovement()->MaxWalkSpeed = State == EUWWatchmanState::Hunt ? Definition->HuntSpeed
-		: State == EUWWatchmanState::Alert ? Definition->AlertSpeed : Definition->PatrolSpeed;
+		: (State == EUWWatchmanState::Alert || State == EUWWatchmanState::Investigate) ? Definition->AlertSpeed : Definition->PatrolSpeed;
 	BB->SetValueAsObject(TargetKey, Best);
 	BB->SetValueAsBool(WarnKey, Chosen && Chosen->WarnedAt < 0);
 	BB->SetValueAsBool(ExecuteKey, bCanSwing);
@@ -305,18 +438,25 @@ bool UUWWatchmanComponent::TryWatchmanAbility(FGameplayTag ActionTag)
 	return GetOwner<AUWAnomalyCharacter>()->Abilities->TryActivateAbilitiesByTag(FGameplayTagContainer(ActionTag), false);
 }
 
+// 直接碰撞只放行本次攻击的对象，其余目标仍需有效标记。
+bool UUWWatchmanComponent::CanStrike(AActor* Target) const
+{
+	if (!FUWAnomalyConflictResolver::IsValidTarget(GetOwner(), Target)) return false;
+	if (Target == ContactTarget.Get()) return true;
+	const auto* Record = Records.Find(Target);
+	return Record && Record->bMarked && GetWorld()->GetTimeSeconds() < Record->Expiry;
+}
+
 // 检查当前目标及动作所需的违规阶段。
 bool UUWWatchmanComponent::CanStart(bool bExecute) const
 {
 	const auto* Body = GetOwner<AUWAnomalyCharacter>();
 	auto* Target = FocusTarget.Get();
+	if (!Definition || !Body->AnomalyComponent->IsAnomalyReady() || !Board() || bActing) return false;
+	if (bExecute) return CanStrike(Target) && WithinReach(Target, Definition->SwingRadius);
 	const auto* Record = Records.Find(Target);
-	if (!Definition || !Body->AnomalyComponent->IsAnomalyReady() || !Board() || bActing
-		|| !Record || GetWorld()->GetTimeSeconds() >= Record->Expiry || !FUWAnomalyConflictResolver::IsValidTarget(Body, Target))
-	{
-		return false;
-	}
-	return bExecute ? Record->bMarked && WithinReach(Target, Definition->SwingRadius) : Record->WarnedAt < 0;
+	return Record && Record->WarnedAt < 0 && GetWorld()->GetTimeSeconds() < Record->Expiry
+		&& FUWAnomalyConflictResolver::IsValidTarget(Body, Target);
 }
 
 // 固定本次挥棍目标，追猎以外的转向只使用声音位置。
@@ -354,15 +494,11 @@ UAnimMontage* UUWWatchmanComponent::BeginAction(bool bExecute)
 	return bExecute ? Definition->ExecutionMontage.Get() : Definition->WarningMontage.Get();
 }
 
-// 只按实际命中的对象核对标记，挥空或碰到无标记者时保留原追猎记录。
+// 仅结算实际被警棍扫中的合格目标，挥空时保留原有追猎记录。
 bool UUWWatchmanComponent::ConsumeStrikeTarget(AActor* Target)
 {
-	const auto* Record = Records.Find(Target);
-	if (!bActing || State != EUWWatchmanState::Execute || !Record || !Record->bMarked
-		|| GetWorld()->GetTimeSeconds() >= Record->Expiry || !FUWAnomalyConflictResolver::IsValidTarget(GetOwner(), Target))
-	{
-		return false;
-	}
+	if (!bActing || State != EUWWatchmanState::Execute || !CanStrike(Target)) return false;
+	if (Target == ContactTarget.Get()) ContactTarget.Reset();
 	Records.Remove(Target);
 	return true;
 }
@@ -370,6 +506,7 @@ bool UUWWatchmanComponent::ConsumeStrikeTarget(AActor* Target)
 // 无论动作结束还是取消都重新选择目标。
 void UUWWatchmanComponent::FinishAction()
 {
+	if (State == EUWWatchmanState::Execute) ContactTarget.Reset();
 	bActing = false;
 	Refresh();
 }
