@@ -11,20 +11,20 @@
 
 ## 选择和编辑数据资产
 
-1. 在怪异的 `Data` 目录创建 **Data Asset**，选择 **Anomaly Definition**（`UWAnomalyDefinition`），命名为 `DA_怪异名`。
+1. 在怪异的 `Data` 目录创建 **Data Asset**，选择 **怪异配置**（`UWAnomalyDefinition`），命名为 `DA_怪异名`。
 2. 打开怪异子蓝图，在 **Class Defaults → Anomaly → Anomaly Definition** 选择该资产。关卡中的单个实例也可以改用另一份定义。
-3. 双击数据资产，在 **Anomaly** 下编辑以下字段并保存。修改会影响所有引用它的新实例，已生成的怪异不会重复初始化。
+3. 双击数据资产，在 **怪异** 下编辑以下字段并保存。修改会影响所有引用它的新实例，已生成的怪异不会重复初始化。
 
 | 字段 | 使用方法 |
 | --- | --- |
-| `Anomaly Id` | 填写稳定的怪异类型名。同类实例可以共享名称 |
-| `Anomaly Level` | 设置初始等级，最低为 1。效果可以修改 GAS 属性 `AnomalyLevel`，用组件的 `Get Anomaly Level` 读取当前值 |
-| `Disposition` | 可选 `Anomaly.Disposition` 下的 `Helpful`、`Neutral` 或 `Hostile`，供能力和行为判断使用 |
-| `Counter Kill` | 默认开启。作为高等级目标时保护整批目标并反杀攻击者。关闭后只保护，不反杀 |
-| `Indestructible` | 默认关闭。开启后不会死于怪异冲突。这个开关只保护自身，不影响等级判定 |
-| `Initial Abilities` | 点 **+**，在每行选择一个 Gameplay Ability 类。展开行设置 `Level`，勾选 `Activate on Spawn` 可在初始化时尝试激活一次 |
-| `Initial Effects` | 点 **+** 选择 Gameplay Effect 类，展开设置 `Level`。效果依次施加给自己，持续时间、叠加和生效条件由效果资产决定 |
-| `Behavior Tree` | 选择一棵主行为树，控制器使用树上指定的黑板。留空即可只运行 GAS |
+| `怪异标识` | 填写稳定的怪异类型名。同类实例可以共享名称 |
+| `怪异等级` | 设置初始等级，最低为 1。效果可以修改 GAS 属性 `AnomalyLevel`，用组件的 `Get Anomaly Level` 读取当前值 |
+| `怪异立场` | 可选 `Anomaly.Disposition` 下的 `Helpful`、`Neutral` 或 `Hostile`，供能力和行为判断使用 |
+| `允许反杀低等级攻击者` | 默认开启。作为高等级目标时保护整批目标并反杀攻击者。关闭后只保护，不反杀 |
+| `免疫怪异冲突死亡` | 默认关闭。开启后不会死于怪异冲突。这个开关只保护自身，不影响等级判定 |
+| `初始能力` | 点 **+**，在每行选择一个 Gameplay Ability 类。展开行设置 `能力等级`，勾选 `生成时自动激活` 可在初始化时尝试激活一次 |
+| `初始效果` | 点 **+** 选择 Gameplay Effect 类，展开设置 `效果等级`。效果依次施加给自己，持续时间、叠加和生效条件由效果资产决定 |
+| `行为树` | 选择一棵主行为树，控制器使用树上指定的黑板。留空即可只运行 GAS |
 
 能力等级、效果等级和怪异等级分别配置。裁决使用 ASC 当前生效的 Anomaly Level，包括 GE 修改的数值。立场影响行为选择，不提供免疫。GA 和 GE 的等级不会参与裁决。
 

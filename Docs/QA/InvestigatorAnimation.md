@@ -21,11 +21,11 @@
 
 `BP_Investigator` 的世界网格把通知传给 `Footsteps` 组件。第一人称网格只复制姿势。组件使用当前步态和 `DA_Investigator` 选择声音，将对应脚踝的位置投影到地面后上报听觉事件。蹲行保持静音，翻越完成和重落地沿用各自的事件。
 
-| DA_Investigator 设置 | 本地音量 | AI 响度 | 传播上限 |
+| DA_Investigator → 移动音效 | 本地播放音量 | 怪异感知响度 | 声音传播上限 |
 | --- | ---: | ---: | ---: |
-| Walk Sound | 0.40 | 0.20 | 6 米 |
-| Sprint Sound | 0.76 | 0.80 | 32 米 |
-| Crouch Sound | 0 | 0.05 | 2 米 |
+| 行走脚步声 | 0.40 | 0.20 | 6 米 |
+| 冲刺脚步声 | 0.76 | 0.80 | 32 米 |
+| 蹲行脚步声 | 0 | 0.05 | 2 米 |
 
 走路与冲刺各有 6 个片段，连续两步避开同一录音。资产在 `Player/Audio`，使用 48 kHz 单声道 PCM 并设为 Force Inline。原始剪辑位于 `ArtSource/Audio`。每组都可以在数据资产中替换。初始版本的两组实录经单步切分、均衡、动态调整、轻微早期反射和起音裁切。冲刺另叠加鞋底摩擦细节。
 
@@ -39,7 +39,7 @@
 - `Player/Blueprints/BP_Investigator` 的 Mesh 使用 Manny 和 `Player/Animations/ABP_Investigator`。CharacterMovement 负责行走、蹲伏和重力。冲刺请求与体力判断共用一套条件。
 - FirstPersonMesh 的 `ABP_InvestigatorView` 通过 Copy Pose From Mesh 跟随世界身体，再应用第一人称模板的 Control Rig。蹲伏与翻越时会减弱站姿修正。只有本机视图隐藏头部。
 - 在 PIE 期间打开 `ABP_Investigator`，将调试对象选为当前人物的动画实例。看 `Matching Active`、`Motion Query`、`Search Database` 和 `Matched Pose`。展开最后一项可读到引擎实际选择的动画、时间、播放速率、搜索代价和数据库。翻越完全覆盖下肢时，匹配结果暂时清空。
-- 类默认值中的 `Investigator / Motion Matching` 可替换 Chooser，调整预测、转身和变向角度、落地速度阈值与走跑、蹲行的播放速率范围。展开 `Transition Windows` 可以按秒调整每类过渡的选库时长。移动速度在 `Player/Data/DA_Investigator` 的 Movement 分组中调整。
+- 类默认值中的 `Investigator / Motion Matching` 可替换 Chooser，调整预测、转身和变向角度、落地速度阈值与走跑、蹲行的播放速率范围。展开 `Transition Windows` 可以按秒调整每类过渡的选库时长。移动速度在 `Player/Data/DA_Investigator` 的“移动”分组中调整。
 - 本地表 `Player/Animations/LocalGASP/MotionMatching/CHT_Investigator` 用步态、动作阶段、是否蹲伏筛选候选库。可从结果列打开对应的 Pose Search Database。具体从哪一帧开始播放由 Motion Matching 节点决定。
 
 ## 数据流
