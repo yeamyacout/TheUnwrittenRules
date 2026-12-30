@@ -11,7 +11,7 @@ public class TheUnwrittenRules : ModuleRules
 		PublicDependencyModuleNames.AddRange(new[]
 		{
 			"Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "PoseSearch", "Chooser",
-			"GameplayAbilities", "GameplayTags", "GameplayTasks", "AIModule"
+			"GameplayAbilities", "GameplayTags", "GameplayTasks", "AIModule", "UMG", "PhysicsCore"
 		});
 
 		PrivateDependencyModuleNames.AddRange(new[]

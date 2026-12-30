@@ -7,6 +7,8 @@
 #include "InputMappingContext.h"
 #include "GameplayTags/UWGameplayTags.h"
 #include "Player/UWInvestigatorCharacter.h"
+#include "Player/Components/UWInteractionComponent.h"
+#include "UI/UWInteractionPrompt.h"
 
 // 注册探索映射并绑定控制器的增强输入事件。
 void AUWPlayerController::SetupInputComponent()
@@ -45,7 +47,7 @@ void AUWPlayerController::SetupInputComponent()
 		if (!Action || Action->ValueType != ExpectedType || !ExplorationContext->HasMappingForInputAction(Action))
 		{
 			UE_LOG(LogPlayerController, Error, TEXT("%s.%s: expected a mapped %s action in %s, configured path '%s'."),
-				*GetName(), Field, ExpectedType == EInputActionValueType::Axis2D ? TEXT("Axis2D") : TEXT("Boolean"),
+				*GetName(), Field, *UEnum::GetValueAsString(ExpectedType),
 				*ExplorationContext->GetName(), *Reference.ToString());
 			return nullptr;
 		}
@@ -59,6 +61,11 @@ void AUWPlayerController::SetupInputComponent()
 	if (const auto* Look = ResolveAction(TEXT("LookAction"), LookAction, EInputActionValueType::Axis2D))
 	{
 		Enhanced->BindAction(Look, ETriggerEvent::Triggered, this, &ThisClass::HandleLook);
+	}
+
+	if (const auto* Distance = ResolveAction(TEXT("HoldDistanceAction"), HoldDistanceAction, EInputActionValueType::Axis1D))
+	{
+		Enhanced->BindAction(Distance, ETriggerEvent::Triggered, this, &ThisClass::HandleDistance);
 	}
 
 	TSet<const UInputAction*> Actions;
@@ -126,9 +133,76 @@ void AUWPlayerController::HandleAbilityInput(FGameplayTag InputTag, bool bPresse
 	}
 }
 
+// 滚轮只改变持物距离，不触发能力。
+void AUWPlayerController::HandleDistance(const FInputActionValue& Value)
+{
+	if (auto* Investigator = GetInputInvestigator())
+	{
+		Investigator->InteractionComponent->AdjustDistance(Value.Get<float>());
+	}
+}
+
+// 从当前增强输入配置读取提示键，优先显示键鼠绑定。
+FText AUWPlayerController::KeyFor(FGameplayTag Tag) const
+{
+	const auto* Local = GetLocalPlayer();
+	if (const auto* Subsystem = Local ? Local->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>() : nullptr)
+	{
+		for (const auto& Row : AbilityInputs)
+		{
+			if (Row.InputTag == Tag && Row.Action.IsValid())
+			{
+				const auto Keys = Subsystem->QueryKeysMappedToAction(Row.Action.Get());
+				for (const auto& Key : Keys)
+				{
+					if (!Key.IsGamepadKey())
+					{
+						return Key.GetDisplayName();
+					}
+				}
+				if (Keys.Num()) return Keys[0].GetDisplayName();
+			}
+		}
+	}
+	return FText::GetEmpty();
+}
+
+// 只在本地玩家首次对准物品时创建提示，操作名称由目标提供。
+void AUWPlayerController::ShowInteractionPrompt(const FText& Action, bool bHold, bool bCanThrow)
+{
+	if (!IsLocalController() || !GetLocalPlayer() || !InteractionPromptClass)
+	{
+		return;
+	}
+	if (Action.IsEmpty())
+	{
+		if (Prompt) Prompt->SetPrompt(FText::GetEmpty());
+		return;
+	}
+	if (!Prompt)
+	{
+		Prompt = CreateWidget<UUWInteractionPrompt>(this, InteractionPromptClass);
+		if (!Prompt) return;
+		Prompt->AddToPlayerScreen();
+	}
+	const FText Key = KeyFor(UWGameplayTags::Input::Interact);
+	const FText Label = FText::Format(bHold ? NSLOCTEXT("UWInput", "Hold", "长按 [{0}]  {1}")
+		: NSLOCTEXT("UWInput", "Use", "[{0}]  {1}"), Key, Action);
+	Prompt->SetPrompt(bCanThrow ? FText::Format(NSLOCTEXT("UWInput", "Throw", "{0}     [{1}]  投掷"),
+		Label, KeyFor(UWGameplayTags::Input::Throw)) : Label);
+}
+
+// 控制器跨重生存在，切换目标时先隐藏上一个调查员的提示。
+void AUWPlayerController::SetPawn(APawn* InPawn)
+{
+	if (Prompt && InPawn != GetPawn()) Prompt->SetPrompt(FText::GetEmpty());
+	Super::SetPawn(InPawn);
+}
+
 // 移除本控制器注册的探索输入映射。
 void AUWPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (Prompt) Prompt->RemoveFromParent();
 	if (RegisteredInput.IsValid() && ExplorationContext)
 	{
 		RegisteredInput->RemoveMappingContext(ExplorationContext);

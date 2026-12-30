@@ -66,9 +66,29 @@ public:
 		FVector& Body, FVector& View) const;
 };
 
+/** 全身和第一人称动画共用的手腕目标，AnimGraph 仅读取游戏线程快照。 */
+UCLASS(Abstract, Transient)
+class THEUNWRITTENRULES_API UUWInvestigatorGripAnimInstance : public UAnimInstance
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Carry")
+	FVector CarryRightTarget = FVector::ZeroVector;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Carry")
+	FVector CarryLeftTarget = FVector::ZeroVector;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Carry")
+	float CarryRightAlpha = 0.f;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Carry")
+	float CarryLeftAlpha = 0.f;
+};
+
 /** Game-thread snapshot for the investigator AnimGraph. Only the capsule drives gameplay movement. */
 UCLASS(Transient, Blueprintable)
-class THEUNWRITTENRULES_API UUWInvestigatorAnimInstance : public UAnimInstance
+class THEUNWRITTENRULES_API UUWInvestigatorAnimInstance : public UUWInvestigatorGripAnimInstance
 {
 	GENERATED_BODY()
 
@@ -155,7 +175,21 @@ public:
 	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Animation")
 	float VaultSeconds = 0.f;
 
+	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Carry")
+	TObjectPtr<UAnimSequence> CarryAnimation;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Carry")
+	float CarryAnimationTime = 0.f;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Carry")
+	float CarryAnimationAlpha = 0.f;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Carry")
+	FRotator CarryArmRotation = FRotator::ZeroRotator;
+
 private:
+	// 更新右臂持物动画或物理手柄的握点，放下后平滑恢复移动姿势。
+	void UpdateCarryPose(const AUWInvestigatorCharacter& Player, float DeltaSeconds);
 	// 使用翻越组件的进度更新动作时间和混合权重。
 	void UpdateVaultAnimation(const AUWInvestigatorCharacter& Player, float DeltaSeconds);
 	// 初始化运动匹配节点和数据库选择表。
@@ -186,7 +220,7 @@ private:
 
 /** Attenuates the template's standing spine correction for already folded poses. */
 UCLASS(Transient, Blueprintable)
-class THEUNWRITTENRULES_API UUWInvestigatorViewAnimInstance : public UAnimInstance
+class THEUNWRITTENRULES_API UUWInvestigatorViewAnimInstance : public UUWInvestigatorGripAnimInstance
 {
 	GENERATED_BODY()
 
@@ -196,4 +230,20 @@ public:
 
 	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|View")
 	float StandingWarp = 1.f;
+
+	/** 只影响第一人称右手挂载。数值越高，移动时保留的肩部摆动越少。 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Carry", meta=(DisplayName="持物稳定度", ClampMin="0", ClampMax="1"))
+	float HoldStability = .88f;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Carry")
+	float HeldArmAlpha = 0.f;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Carry")
+	FRotator HeldArmRotation = FRotator::ZeroRotator;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category="Investigator|Carry")
+	FVector HeldArmOffset = FVector::ZeroVector;
+
+private:
+	FVector SmoothedShoulder = FVector::ZeroVector;
 };

@@ -18,6 +18,7 @@ class UCameraComponent;
 class USceneComponent;
 class USkeletalMeshComponent;
 class UUWVaultComponent;
+class UUWInteractionComponent;
 
 UCLASS(Abstract, Blueprintable)
 class THEUNWRITTENRULES_API AUWInvestigatorCharacter : public ACharacter, public IAbilitySystemInterface
@@ -25,6 +26,9 @@ class THEUNWRITTENRULES_API AUWInvestigatorCharacter : public ACharacter, public
 	GENERATED_BODY()
 
 public:
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Investigator|Interaction")
+	TObjectPtr<UUWInteractionComponent> InteractionComponent;
+
 	// 配置调查员的移动、第一人称镜头和全身网格。
 	AUWInvestigatorCharacter();
 

@@ -13,6 +13,7 @@
 #include "Player/Attributes/UWInvestigatorAttributeSet.h"
 #include "Player/UWInvestigatorFootsteps.h"
 #include "Player/UWVaultComponent.h"
+#include "Player/Components/UWInteractionComponent.h"
 
 // 配置调查员的移动、第一人称镜头和全身网格。
 AUWInvestigatorCharacter::AUWInvestigatorCharacter()
@@ -20,6 +21,7 @@ AUWInvestigatorCharacter::AUWInvestigatorCharacter()
 	PrimaryActorTick.bCanEverTick = true;
 	Abilities = CreateDefaultSubobject<UAbilitySystemComponent>(TEXT("AbilitySystem"));
 	Attributes = CreateDefaultSubobject<UUWInvestigatorAttributeSet>(TEXT("InvestigatorAttributes"));
+	InteractionComponent = CreateDefaultSubobject<UUWInteractionComponent>(TEXT("InteractionComponent"));
 	VaultComponent = CreateDefaultSubobject<UUWVaultComponent>(TEXT("VaultComponent"));
 	Footsteps = CreateDefaultSubobject<UUWInvestigatorFootsteps>(TEXT("Footsteps"));
 	GetCapsuleComponent()->InitCapsuleSize(34.f, 90.f);
@@ -28,6 +30,8 @@ AUWInvestigatorCharacter::AUWInvestigatorCharacter()
 	bUseControllerRotationPitch = false;
 	UCharacterMovementComponent* Movement = GetCharacterMovement();
 	Movement->bOrientRotationToMovement = false;
+	// 保留胶囊碰撞，避免移动组件再把运动中的物品推飞。
+	Movement->bEnablePhysicsInteraction = false;
 	Movement->GetNavAgentPropertiesRef().bCanCrouch = true;
 	Movement->SetCrouchedHalfHeight(54.f);
 	Movement->MaxStepHeight = 35.f;

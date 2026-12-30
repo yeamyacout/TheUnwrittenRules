@@ -10,6 +10,8 @@
 AUWAnomalyCharacter::AUWAnomalyCharacter()
 {
 	GetCharacterMovement()->bOrientRotationToMovement = true;
+	// 由刚体接触处理碰撞，角色移动不额外向轻物品施加推力。
+	GetCharacterMovement()->bEnablePhysicsInteraction = false;
 	bUseControllerRotationYaw = false;
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 	AIControllerClass = AUWAnomalyAIController::StaticClass();

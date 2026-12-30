@@ -33,6 +33,11 @@ namespace UWGameplayTags
 		UE_DEFINE_GAMEPLAY_TAG(Landing, "Noise.Movement.Landing");
 	}
 
+	namespace Noise::Interaction
+	{
+		UE_DEFINE_GAMEPLAY_TAG(Impact, "Noise.Interaction.Impact");
+	}
+
 	namespace Noise::Anomaly
 	{
 		UE_DEFINE_GAMEPLAY_TAG(Baton, "Noise.Anomaly.Baton");
@@ -57,6 +62,8 @@ namespace UWGameplayTags
 
 	namespace Input
 	{
+		UE_DEFINE_GAMEPLAY_TAG(Interact, "Input.Interact");
+		UE_DEFINE_GAMEPLAY_TAG(Throw, "Input.Throw");
 		UE_DEFINE_GAMEPLAY_TAG(Root, "Input");
 		UE_DEFINE_GAMEPLAY_TAG(Sprint, "Input.Sprint");
 		UE_DEFINE_GAMEPLAY_TAG(Crouch, "Input.Crouch");
@@ -65,6 +72,8 @@ namespace UWGameplayTags
 
 	namespace Ability::Investigator
 	{
+		UE_DEFINE_GAMEPLAY_TAG(Interact, "Ability.Investigator.Interact");
+		UE_DEFINE_GAMEPLAY_TAG(Throw, "Ability.Investigator.Throw");
 		UE_DEFINE_GAMEPLAY_TAG(Sprint, "Ability.Investigator.Sprint");
 		UE_DEFINE_GAMEPLAY_TAG(Crouch, "Ability.Investigator.Crouch");
 		UE_DEFINE_GAMEPLAY_TAG(Vault, "Ability.Investigator.Vault");
@@ -72,6 +81,9 @@ namespace UWGameplayTags
 
 	namespace State::Investigator
 	{
+		UE_DEFINE_GAMEPLAY_TAG(Interacting, "State.Investigator.Interacting");
+		UE_DEFINE_GAMEPLAY_TAG(Holding, "State.Investigator.Holding");
+		UE_DEFINE_GAMEPLAY_TAG(HoldingHeavy, "State.Investigator.HoldingHeavy");
 		UE_DEFINE_GAMEPLAY_TAG(Sprinting, "State.Investigator.Sprinting");
 		UE_DEFINE_GAMEPLAY_TAG(Crouching, "State.Investigator.Crouching");
 		UE_DEFINE_GAMEPLAY_TAG(Vaulting, "State.Investigator.Vaulting");
@@ -84,6 +96,7 @@ namespace UWGameplayTags
 
 	namespace Data::Investigator
 	{
+		UE_DEFINE_GAMEPLAY_TAG(CarrySpeed, "Data.Investigator.CarrySpeed");
 		UE_DEFINE_GAMEPLAY_TAG(StaminaDelta, "Data.Investigator.StaminaDelta");
 	}
 }

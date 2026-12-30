@@ -9,6 +9,7 @@ class AUWInvestigatorCharacter;
 class UEnhancedInputComponent;
 class UEnhancedInputLocalPlayerSubsystem;
 class UInputAction;
+class UUWInteractionPrompt;
 class UInputMappingContext;
 struct FInputActionValue;
 
@@ -31,7 +32,19 @@ class THEUNWRITTENRULES_API AUWPlayerController : public APlayerController
 {
 	GENERATED_BODY()
 
+public:
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Input")
+	TSoftObjectPtr<UInputAction> HoldDistanceAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Investigator|Interaction")
+	TSubclassOf<UUWInteractionPrompt> InteractionPromptClass;
+
+	// 根据当前映射生成简短的交互提示。
+	void ShowInteractionPrompt(const FText& Action, bool bHold, bool bCanThrow);
+
 protected:
+	// 切换调查员时移除旧目标提示。
+	virtual void SetPawn(APawn* InPawn) override;
 	// 注册探索映射并绑定控制器的增强输入事件。
 	virtual void SetupInputComponent() override;
 	// 移除本控制器注册的探索输入映射。
@@ -61,6 +74,14 @@ private:
 	void HandleLook(const FInputActionValue& Value);
 	// 将当前输入标签和按键状态发送给正在控制的调查员。
 	void HandleAbilityInput(FGameplayTag InputTag, bool bPressed);
+
+	// 把滚轮输入传给当前持物组件。
+	void HandleDistance(const FInputActionValue& Value);
+	// 从运行中的增强输入映射读取当前操作键。
+	FText KeyFor(FGameplayTag Tag) const;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UUWInteractionPrompt> Prompt;
 
 	TWeakObjectPtr<UEnhancedInputComponent> BoundInput;
 	TWeakObjectPtr<UEnhancedInputLocalPlayerSubsystem> RegisteredInput;

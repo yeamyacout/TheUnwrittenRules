@@ -1,7 +1,9 @@
 #include "Player/UWInvestigatorAnimInstance.h"
 
 #include "Animation/AnimSequence.h"
+#include "Camera/CameraComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Player/Components/UWInteractionComponent.h"
 #include "RootMotionModifier_SkewWarp.h"
 #include "Player/UWInvestigatorCharacter.h"
 
@@ -69,6 +71,8 @@ void UUWInvestigatorAnimInstance::NativeInitializeAnimation()
 	Super::NativeInitializeAnimation();
 	SetRootMotionMode(ERootMotionMode::IgnoreRootMotion);
 	InitializeMatching();
+	CarryRightAlpha = CarryLeftAlpha = CarryAnimationAlpha = 0.f;
+	CarryAnimation = nullptr;
 
 	ActiveMotion = PreferredMotion.LoadSynchronous();
 	if (!ActiveMotion || !ActiveMotion->IsComplete())
@@ -95,6 +99,45 @@ void UUWInvestigatorAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	// 全身和第一人称动画都需要这两个权重。
 	CrouchAlpha = Player->GetCrouchAlpha();
 	UpdateVaultAnimation(*Player, DeltaSeconds);
+	UpdateCarryPose(*Player, DeltaSeconds);
+}
+
+// 挂载物品只采样右臂动画，物理手柄只使用握点 IK。
+void UUWInvestigatorAnimInstance::UpdateCarryPose(const AUWInvestigatorCharacter& Player, float DeltaSeconds)
+{
+	const auto* Interaction = Player.IsVaulting() || Player.IsConsumed() ? nullptr : Player.InteractionComponent.Get();
+	float Reach = 0.f;
+	if (UAnimSequence* Sequence = Interaction ? Interaction->GetHandAnimation(Reach) : nullptr)
+	{
+		CarryRightAlpha = CarryLeftAlpha = 0.f;
+		const float Time = Reach * Sequence->GetPlayLength();
+		CarryAnimationTime = CarryAnimation == Sequence
+			? FMath::FInterpTo(CarryAnimationTime, Time, DeltaSeconds, 16.f) : Time;
+		CarryAnimation = Sequence;
+		CarryAnimationAlpha = FMath::FInterpConstantTo(CarryAnimationAlpha, 1.f, DeltaSeconds, 8.f);
+		// Manny 网格的前方是 +Y，绕网格 X 轴转动整条手臂，保留序列里的肘腕和手指姿势。
+		const double Pitch = FMath::Clamp(Player.GetControlRotation().GetNormalized().Pitch, -42., 45.);
+		CarryArmRotation = FRotator(0., 0., -.70 * Pitch + 30. * CrouchAlpha);
+		return;
+	}
+
+	FVector Right = FVector::ZeroVector;
+	FVector Left = FVector::ZeroVector;
+	bool bTwoHands = false;
+	const bool bHeld = Interaction && Interaction->GetGripTargets(Right, Left, bTwoHands);
+	// 放下后保留序列直到混合结束，换成物理手柄时立即让出右臂。
+	CarryAnimationAlpha = bHeld ? 0.f : FMath::FInterpConstantTo(CarryAnimationAlpha, 0.f, DeltaSeconds, 8.f);
+	if (CarryAnimationAlpha == 0.f) CarryAnimation = nullptr;
+	if (bHeld)
+	{
+		CarryRightTarget = Right;
+		if (bTwoHands)
+		{
+			CarryLeftTarget = Left;
+		}
+	}
+	CarryRightAlpha = FMath::FInterpConstantTo(CarryRightAlpha, bHeld ? 1.f : 0.f, DeltaSeconds, 8.f);
+	CarryLeftAlpha = FMath::FInterpConstantTo(CarryLeftAlpha, bHeld && bTwoHands ? 1.f : 0.f, DeltaSeconds, 8.f);
 }
 
 // 使用翻越组件的进度更新动作时间和混合权重。
@@ -121,4 +164,43 @@ void UUWInvestigatorViewAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	const auto* Parent = ViewMesh ? Cast<USkeletalMeshComponent>(ViewMesh->GetAttachParent()) : nullptr;
 	const auto* Body = Parent ? Cast<UUWInvestigatorAnimInstance>(Parent->GetAnimInstance()) : nullptr;
 	StandingWarp = Body ? (1.f - Body->VaultAlpha) * (1.f - Body->CrouchAlpha) : 1.f;
+	// 在站姿修正后沿用全身持物动画的上臂朝向，让视角和滚轮输入立即生效。
+	const bool bWasHolding = HeldArmAlpha > 0.f;
+	HeldArmAlpha = Body ? Body->CarryAnimationAlpha * HoldStability : 0.f;
+	if (HeldArmAlpha > 0.f)
+	{
+		const FTransform Arm = Parent->GetSocketTransform(TEXT("upperarm_r"), RTS_Component);
+		const FRotator ViewOffset(0., -4. * StandingWarp, -10. * StandingWarp);
+		HeldArmRotation = (ViewOffset.Quaternion() * Arm.GetRotation()).Rotator();
+
+		// 站立时原有控制器已稳定肩点，蹲行时仅滤掉肩部在网格空间的小幅颠簸。
+		const FVector Shoulder = Arm.GetLocation();
+		const FVector Offset = bWasHolding ? (SmoothedShoulder - Shoulder).GetClampedToMaxSize(5.) : FVector::ZeroVector;
+		const float CrouchWeight = FMath::SmoothStep(.8f, 1.f, Body->CrouchAlpha);
+		HeldArmOffset = Offset * CrouchWeight * FMath::Exp(-.5 * DeltaSeconds);
+		SmoothedShoulder = Shoulder + HeldArmOffset;
+	}
+
+	CarryRightAlpha = Body ? Body->CarryRightAlpha : 0.f;
+	CarryLeftAlpha = Body ? Body->CarryLeftAlpha : 0.f;
+	if (!Body || (CarryRightAlpha == 0.f && CarryLeftAlpha == 0.f))
+	{
+		return;
+	}
+
+	// 复制全身握点，再抵消第一人称视场角对手腕投影的影响。深度缩放不改变投影。
+	CarryRightTarget = Body->CarryRightTarget;
+	CarryLeftTarget = Body->CarryLeftTarget;
+	const auto* Owner = ViewMesh->GetOwner();
+	const auto* Camera = Owner ? Owner->FindComponentByClass<UCameraComponent>() : nullptr;
+	if (Camera && Camera->bEnableFirstPersonFieldOfView)
+	{
+		FMinimalViewInfo View;
+		View.Location = Camera->GetComponentLocation();
+		View.Rotation = Camera->GetComponentRotation();
+		View.FOV = Camera->FieldOfView;
+		View.FirstPersonFOV = Camera->FirstPersonFieldOfView;
+		CarryRightTarget = View.TransformFirstPersonToWorld(CarryRightTarget, true);
+		CarryLeftTarget = View.TransformFirstPersonToWorld(CarryLeftTarget, true);
+	}
 }
