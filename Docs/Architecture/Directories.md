@@ -16,6 +16,8 @@
 | 街区地图 | `Maps/FirstDistrict/L_LampStreet` |
 | 调查员的初始属性、能力和效果 | `Player/Data/DA_Investigator` |
 | 调查员能力蓝图 | `Player/Abilities/GA_Sprint`、`GA_Crouch`、`GA_Vault` |
+| 交互能力和提示 | `Player/Abilities/Interaction/GA_Interact`、`GA_Throw` 和 `UI/Interaction/WBP_InteractionPrompt` |
+| 物理交互物品 | `Gameplay/Interaction/Blueprints` 与 `Gameplay/Interaction/Data`。参见[交互测试与配置](../QA/Interaction.md) |
 | 调查员和动画蓝图 | `Player/Blueprints/BP_Investigator`、`Player/Animations/ABP_Investigator`、`Player/Animations/ABP_InvestigatorView` |
 | 街区共用材质 | `Shared/Materials/Masters/M_LampStreetBlockout` |
 
@@ -41,7 +43,7 @@
 | 共用能力、效果、提示和能力集 | GAS |
 | 共用规律、感知和生态配置 | Anomalies/Shared |
 | 单个怪异专用资源 | Anomalies/名称，按 Blueprints、Data、Abilities、Art 分组。专用行为树可在该怪异下增加 AI |
-| 门窗、物理互动、交互位置 | Interaction |
+| 门窗、物理互动、交互位置 | Gameplay/Interaction |
 | 工具和遗物定义 | Items |
 | 日记、证据、录像、评分逻辑资源 | Investigation |
 | 界面、样式、字体、图标 | UI |
