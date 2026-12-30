@@ -1,5 +1,6 @@
 #include "Anomalies/Watchman/Abilities/UWWatchmanAbility.h"
 
+#include "AbilitySystemBlueprintLibrary.h"
 #include "Animation/AnimMontage.h"
 #include "Anomalies/Watchman/Components/UWWatchmanComponent.h"
 #include "GameplayTags/UWGameplayTags.h"
@@ -24,33 +25,29 @@ UAnimMontage* UUWWatchmanAbility::PrepareBaton()
 		return nullptr;
 	}
 	Rule = GetAvatarActorFromActorInfo()->FindComponentByClass<UUWWatchmanComponent>();
-	bImpacted = false;
 	return Rule.IsValid() ? Rule->BeginAction(GetAssetTags().HasTagExact(UWWatchmanActions::Execute)) : nullptr;
 }
 
-// 同一动作只允许一个警告通知生效。
+// 由警告蓝图的一次性监听接收敲击通知。
 void UUWWatchmanAbility::StrikeWarning()
 {
-	if (IsActive() && Rule.IsValid() && !bImpacted && GetAssetTags().HasTagExact(UWWatchmanActions::Warn))
+	if (IsActive() && Rule.IsValid() && GetAssetTags().HasTagExact(UWWatchmanActions::Warn))
 	{
-		bImpacted = true;
 		Rule->Knock();
 	}
 }
 
-// 命中时重新核对距离和遮挡，随后交给通用裁决器。
-EUWAnomalyConflictResult UUWWatchmanAbility::ResolveBatonStrike()
+// 用本帧实际命中的对象做裁决，未标记者不消耗其他目标的记录。
+EUWAnomalyConflictResult UUWWatchmanAbility::ResolveBatonStrike(const FGameplayEventData& Payload)
 {
-	if (IsActive() && Rule.IsValid() && !bImpacted && GetAssetTags().HasTagExact(UWWatchmanActions::Execute))
+	if (!IsActive() || !Rule.IsValid() || !GetAssetTags().HasTagExact(UWWatchmanActions::Execute))
 	{
-		bImpacted = true;
-		if (AActor* Target = Rule->ConsumeStrikeTarget())
-		{
-			TArray<AActor*> Killed;
-			return ExecuteAnomalyKill({ Target }, Killed);
-		}
+		return EUWAnomalyConflictResult::Invalid;
 	}
-	return EUWAnomalyConflictResult::Invalid;
+	TArray<AActor*> Targets = UAbilitySystemBlueprintLibrary::GetActorsFromTargetData(Payload.TargetData, 0);
+	Targets.RemoveAll([this](AActor* Target) { return !Rule->ConsumeStrikeTarget(Target); });
+	TArray<AActor*> Killed;
+	return Targets.IsEmpty() ? EUWAnomalyConflictResult::Invalid : ExecuteAnomalyKill(Targets, Killed);
 }
 
 // 正常结束、动画中断及死亡取消统一解除动作锁定。

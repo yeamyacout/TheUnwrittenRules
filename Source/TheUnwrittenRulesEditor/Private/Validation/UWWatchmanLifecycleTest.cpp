@@ -10,6 +10,7 @@
 #include "Anomalies/Watchman/Data/UWWatchmanDefinition.h"
 #include "BehaviorTree/BlackboardComponent.h"
 #include "Components/BoxComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
@@ -77,6 +78,13 @@ bool FUWWatchmanLifecycleTest::RunTest(const FString& Parameters)
 	Source->AnomalyDefinition = NewObject<UUWAnomalyDefinition>(Source);
 	Source->AnomalyDefinition->AnomalySetup.AnomalyLevel = Definition->AnomalySetup.AnomalyLevel + 1;
 	Source->FinishSpawning(Pose);
+	// 固定怪异基类只有场景根，给测试替身添加可被警棍扫到的实体。
+	auto* HurtBody = NewObject<UCapsuleComponent>(Source);
+	HurtBody->SetupAttachment(Source->GetRootComponent());
+	HurtBody->InitCapsuleSize(40.f, 90.f);
+	HurtBody->SetCollisionProfileName(TEXT("Pawn"));
+	HurtBody->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	HurtBody->RegisterComponent();
 	auto* Route = World->SpawnActor<AUWPatrolRoute>();
 	const FTransform WatchmanPose(FVector(0, 0, 120));
 	auto* Body = World->SpawnActorDeferred<AUWAnomalyCharacter>(Class, WatchmanPose);

@@ -27,9 +27,9 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Watchman")
 	void StrikeWarning();
 
-	// 命中时重新核对距离和遮挡，随后交给通用裁决器。
+	// 筛选本次扫掠中仍有标记的对象，批量交给通用裁决器。
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Watchman")
-	EUWAnomalyConflictResult ResolveBatonStrike();
+	EUWAnomalyConflictResult ResolveBatonStrike(const FGameplayEventData& Payload);
 
 protected:
 	// 正常结束、动画中断及死亡取消统一解除动作锁定。
@@ -38,5 +38,4 @@ protected:
 
 private:
 	TWeakObjectPtr<UUWWatchmanComponent> Rule;
-	bool bImpacted = false;
 };

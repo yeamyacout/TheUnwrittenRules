@@ -64,10 +64,6 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Watchman|Combat", meta=(ClampMin="0.01", Units="cm"))
 	float SwingRadius = 115.0f;
 
-	/** 挥棍时伸臂增加有效距离，命中帧仍须检查遮挡和距离。 */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Watchman|Combat", meta=(ClampMin="0.01", Units="cm"))
-	float ExecuteRadius = 165.0f;
-
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Watchman|Echo", meta=(ClampMin="0.01", Units="s"))
 	float EchoDelay = 0.33f;
 

@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
 #include "AIController.h"
 #include "Animation/AnimMontage.h"
@@ -13,6 +14,7 @@
 #include "AssetCompilingManager.h"
 #include "BehaviorTree/BlackboardComponent.h"
 #include "Components/BoxComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -73,7 +75,7 @@ bool FUWWatchmanRulesTest::RunTest(const FString& Parameters)
 		return Owner;
 	};
 	Block(FVector(0, 0, -10), FVector(5000, 5000, 10));
-	// 两个独立声源均走正式的怪异初始化和冲突入口。
+	// 固定型声源没有自带碰撞体，临时加上与调查员同尺寸的受击胶囊。
 	auto Source = [World, SourceClass](FVector Position)
 	{
 		const FTransform Pose(Position);
@@ -82,6 +84,12 @@ bool FUWWatchmanRulesTest::RunTest(const FString& Parameters)
 		{
 			Pawn->AnomalyDefinition = NewObject<UUWAnomalyDefinition>(Pawn);
 			Pawn->FinishSpawning(Pose);
+			auto* Capsule = NewObject<UCapsuleComponent>(Pawn);
+			Capsule->SetupAttachment(Pawn->GetRootComponent());
+			Capsule->InitCapsuleSize(34.f, 90.f);
+			Capsule->SetCollisionProfileName(TEXT("Pawn"));
+			Capsule->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+			Capsule->RegisterComponent();
 		}
 		return Pawn;
 	};
@@ -171,6 +179,47 @@ bool FUWWatchmanRulesTest::RunTest(const FString& Parameters)
 	Step(.2f);
 	TestTrue(TEXT("Unobstructed breathing takes precedence over a distant noise"),
 		BB->GetValueAsObject(TEXT("Target")) == A && BB->GetValueAsVector(TEXT("LastHeardLocation")).Equals(A->GetActorLocation(), 1.));
+
+	// A 引发攻击后绕到身后，未标记的 C 先接触警棍，已标记的 B 在同一挥棍区间随后进入。
+	const FVector Near = Body->GetActorLocation() + FVector(DA->SwingRadius - 5.f, 0, 0);
+	auto* C = Source(FVector(0, -700, 90));
+	if (!TestNotNull(TEXT("Unmarked bystander"), C))
+	{
+		return false;
+	}
+	A->SetActorLocation(Near);
+	Step(.15f);
+	TestTrue(TEXT("The swing starts against A"), Rule->State == EState::Execute && BB->GetValueAsObject(TEXT("Target")) == A);
+	A->SetActorLocation(Body->GetActorLocation() - FVector(DA->SwingRadius + 10.f, 0, 0));
+	C->SetActorLocation(Near + FVector(-10, 28, 0));
+	const auto ImpactTag = UWGameplayTags::Event::Watchman::BatonImpact.GetTag();
+	TArray<AActor*> Contacts;
+	// 从真实 GAS 事件收集接触对象，检查同一棍的跨帧去重和后续命中。
+	const auto Observer = Body->Abilities->GenericGameplayEventCallbacks.FindOrAdd(ImpactTag).AddLambda(
+		[&Contacts](const FGameplayEventData* Event)
+		{
+			Contacts.Append(UAbilitySystemBlueprintLibrary::GetActorsFromTargetData(Event->TargetData, 0));
+		});
+	const int32 SwingFrames = FMath::CeilToInt(60.f * DA->ExecutionMontage->GetPlayLength() / DA->ExecutionMontage->RateScale);
+	for (int32 Frame = 0; Frame < SwingFrames && Rule->State == EState::Execute && Contacts.IsEmpty(); ++Frame)
+	{
+		Test.TickTestWorld(1.f / 60.f);
+	}
+	TestTrue(TEXT("The unmarked bystander was physically hit first"), Contacts.Num() == 1 && Contacts[0] == C);
+	B->SetActorLocation(Near);
+	for (int32 Frame = 0; Frame < SwingFrames && Rule->State == EState::Execute; ++Frame)
+	{
+		Test.TickTestWorld(1.f / 60.f);
+	}
+	Body->Abilities->GenericGameplayEventCallbacks.FindChecked(ImpactTag).Remove(Observer);
+	TestTrue(TEXT("One swing reports each contact once without hitting the original target behind the Watchman"),
+		Contacts.Num() == 2 && Contacts[1] == B && !A->AnomalyComponent->IsAnomalyDead());
+	TestFalse(TEXT("Physical contact alone cannot kill an unmarked source"), C->AnomalyComponent->IsAnomalyDead());
+	TestTrue(TEXT("B is resolved by its own mark and level, and the missed A stays hunted"),
+		B->AnomalyComponent->IsAnomalyDead() == (Body->AnomalyComponent->GetAnomalyLevel() > B->AnomalyComponent->GetAnomalyLevel())
+		&& BB->GetValueAsObject(TEXT("Target")) == A && Rule->State == EState::Hunt);
+	B->SetActorLocation(FVector(0, -700, 90));
+	C->SetActorLocation(FVector(0, 700, 90));
 	A->SetActorLocation(FVector(-600, 300, 90));
 	Step(DA->LoseTrailAfter + .35f);
 	TestTrue(TEXT("Silence clears the old trail"), !BB->GetValueAsObject(TEXT("Target")) && !BB->IsVectorValueSet(TEXT("LastHeardLocation")));
@@ -194,7 +243,6 @@ bool FUWWatchmanRulesTest::RunTest(const FString& Parameters)
 	Step(DA->WarningGrace + DA->WarningMontage->GetPlayLength());
 	Sound(Player);
 	Step(.2f);
-	const FVector Near = Body->GetActorLocation() + FVector(DA->SwingRadius - 5.f, 0, 0);
 	const FVector Door = (Body->GetActorLocation() + Near) * .5;
 	auto* Wall = Block(Door, FVector(4, 220, 170));
 	Player->SetActorLocation(Near);
@@ -236,10 +284,10 @@ bool FUWWatchmanRulesTest::RunTest(const FString& Parameters)
 	Step(.1f);
 	TestEqual(TEXT("Leaving clears the previous echo"), Rule->EchoCount, 0);
 	Zone->SetActorLocation(Body->GetActorLocation());
-	Sound(B);
+	Sound(C);
 	Step(DA->WarningWindow + DA->WarningMontage->GetPlayLength() + .5f);
 	TestTrue(TEXT("A single echo survives expiration of all warnings"), Rule->EchoCount == 1 && !BB->GetValueAsObject(TEXT("Target")));
-	Sound(B);
+	Sound(C);
 	Step(DA->WarningMontage->GetPlayLength() + DA->EchoDelay);
 	TestTrue(TEXT("Second echo causes permanent death"), Rule->bPermanentlyDead && Body->AnomalyComponent->IsAnomalyDead());
 	Sound(A);

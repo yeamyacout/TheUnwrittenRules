@@ -5,6 +5,7 @@
 #include "Animation/AnimMontage.h"
 #include "Anomalies/Watchman/Animation/UWWatchmanAnimation.h"
 #include "GAS/Types/UWGrantedHandles.h"
+#include "Gameplay/Combat/UWAnimNotifyState_MeleeTrace.h"
 #include "GameplayTags/UWGameplayTags.h"
 
 // 检查行动参数范围以及警告、处决能力的授予配置。
@@ -15,15 +16,17 @@ void UUWWatchmanDefinition::ValidateSetup(FUWGrantValidation& Issues) const
 	{
 		Issues.Errors.Add(TEXT("The watchman requires a behavior tree."));
 	}
-	for (const UAnimMontage* Montage : { WarningMontage.Get(), ExecutionMontage.Get() })
+	if (!WarningMontage || !FMath::IsFinite(WarningMontage->RateScale) || WarningMontage->RateScale <= 0.f
+		|| Algo::CountIf(WarningMontage->Notifies, [](const FAnimNotifyEvent& Event)
+		{ return IsValid(Event.Notify) && Event.Notify->IsA<UUWAnimNotify_WatchmanBaton>(); }) != 1)
 	{
-		if (!Montage || !FMath::IsFinite(Montage->RateScale) || Montage->RateScale <= 0.f
-			|| Algo::CountIf(Montage->Notifies, [](const FAnimNotifyEvent& Event)
-			{ return IsValid(Event.Notify) && Event.Notify->IsA<UUWAnimNotify_WatchmanBaton>(); }) != 1)
-		{
-			Issues.Errors.Add(TEXT("Warning and execution each need a positive-rate montage with exactly one Watchman Baton Impact notify."));
-			break;
-		}
+		Issues.Errors.Add(TEXT("Warning needs a positive-rate montage with one Watchman Baton Impact notify."));
+	}
+	if (!ExecutionMontage || !FMath::IsFinite(ExecutionMontage->RateScale) || ExecutionMontage->RateScale <= 0.f
+		|| Algo::CountIf(ExecutionMontage->Notifies, [](const FAnimNotifyEvent& Event)
+		{ return IsValid(Event.NotifyStateClass) && Event.NotifyStateClass->IsA<UUWAnimNotifyState_MeleeTrace>() && Event.GetDuration() > 0.f; }) != 1)
+	{
+		Issues.Errors.Add(TEXT("Execution needs a positive-rate montage with one melee trace window."));
 	}
 	if (!KnockSound || !EchoSound || !SwingSound || !RattleSound || !Attenuation)
 	{
@@ -39,7 +42,7 @@ void UUWWatchmanDefinition::ValidateSetup(FUWGrantValidation& Issues) const
 	}
 	for (const float Value : { HearingRadius, ListeningRadius, NoiseThreshold, MergeInterval, WarningGrace,
 		WarningWindow, LoseTrailAfter, BreathRadius, PatrolSpeed, AlertSpeed, HuntSpeed, ListenMin, ListenMax,
-		SwingRadius, ExecuteRadius, EchoDelay, WakeThreshold, WakeRadius, RevivalDelay, BatonLoudness, BatonRange })
+		SwingRadius, EchoDelay, WakeThreshold, WakeRadius, RevivalDelay, BatonLoudness, BatonRange })
 	{
 		if (!FMath::IsFinite(Value) || Value <= 0.f)
 		{
@@ -48,7 +51,7 @@ void UUWWatchmanDefinition::ValidateSetup(FUWGrantValidation& Issues) const
 		}
 	}
 	if (ListeningRadius < HearingRadius || ListenMax < ListenMin || WarningWindow <= FMath::Max(WarningGrace, MergeInterval)
-		|| BreathRadius < ExecuteRadius || ExecuteRadius < SwingRadius)
+		|| BreathRadius < SwingRadius)
 	{
 		Issues.Errors.Add(TEXT("Check hearing, listening, grace, execution ranges."));
 	}

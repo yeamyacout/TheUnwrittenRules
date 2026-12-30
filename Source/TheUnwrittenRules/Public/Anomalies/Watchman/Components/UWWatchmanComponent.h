@@ -81,8 +81,8 @@ public:
 	bool CanStart(bool bExecute) const;
 	// 锁定本次动作的目标并返回动作蒙太奇。
 	UAnimMontage* BeginAction(bool bExecute);
-	// 在命中帧复核并消耗已命中的违规记录，打空时继续追猎。
-	AActor* ConsumeStrikeTarget();
+	// 只消耗实际被警棍扫中且仍有标记的目标记录。
+	bool ConsumeStrikeTarget(AActor* Target);
 	// 记录本次警告并让同一区域内的回声产生反噬。
 	void Knock();
 	// 在动作正常结束或取消时解除锁定。

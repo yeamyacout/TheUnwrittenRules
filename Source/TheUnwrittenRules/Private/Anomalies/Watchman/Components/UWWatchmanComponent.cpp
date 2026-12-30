@@ -339,8 +339,8 @@ UAnimMontage* UUWWatchmanComponent::BeginAction(bool bExecute)
 	auto* Body = GetOwner<AUWAnomalyCharacter>();
 	auto* AI = CastChecked<AAIController>(Body->GetController());
 	bActing = true;
+	auto* Movement = Body->GetCharacterMovement();
 	AI->StopMovement();
-	Body->GetCharacterMovement()->StopMovementImmediately();
 	const FVector Destination = bExecute ? FocusTarget->GetActorLocation() : Records.FindChecked(FocusTarget).LastLocation;
 	const FVector Direction = Destination - Body->GetActorLocation();
 	if (!Direction.IsNearlyZero())
@@ -349,27 +349,32 @@ UAnimMontage* UUWWatchmanComponent::BeginAction(bool bExecute)
 	}
 	if (bExecute)
 	{
+		// 停止寻路后只保留上一帧向前的惯性，由角色移动组件自然刹停。
+		const FVector Forward = Body->GetActorForwardVector();
+		Movement->Velocity = Forward * FMath::Max(0., FVector::DotProduct(Movement->GetLastUpdateVelocity(), Forward));
 		State = EUWWatchmanState::Execute;
 		PlayBatonSound(Definition->SwingSound);
+	}
+	else
+	{
+		Movement->StopMovementImmediately();
 	}
 	Board()->SetValueAsBool(UW::Watchman::ActingKey, true);
 	Board()->SetValueAsEnum(UW::Watchman::StateKey, static_cast<uint8>(State));
 	return bExecute ? Definition->ExecutionMontage.Get() : Definition->WarningMontage.Get();
 }
 
-// 只有命中才清除记录，确保同级抵消后不重复处决，打空后仍能追猎。
-AActor* UUWWatchmanComponent::ConsumeStrikeTarget()
+// 只按实际命中的对象核对标记，挥空或碰到无标记者时保留原追猎记录。
+bool UUWWatchmanComponent::ConsumeStrikeTarget(AActor* Target)
 {
-	auto* Target = FocusTarget.Get();
-	const auto* Record = Records.Find(FocusTarget);
+	const auto* Record = Records.Find(Target);
 	if (!bActing || State != EUWWatchmanState::Execute || !Record || !Record->bMarked
-		|| GetWorld()->GetTimeSeconds() >= Record->Expiry || !FUWAnomalyConflictResolver::IsValidTarget(GetOwner(), Target)
-		|| !WithinReach(Target, Definition->ExecuteRadius))
+		|| GetWorld()->GetTimeSeconds() >= Record->Expiry || !FUWAnomalyConflictResolver::IsValidTarget(GetOwner(), Target))
 	{
-		return nullptr;
+		return false;
 	}
-	Records.Remove(FocusTarget);
-	return Target;
+	Records.Remove(Target);
+	return true;
 }
 
 // 无论动作结束还是取消都重新选择目标。
