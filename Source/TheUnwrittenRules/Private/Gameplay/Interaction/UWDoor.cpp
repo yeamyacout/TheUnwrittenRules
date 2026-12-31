@@ -13,6 +13,7 @@
 #include "Gameplay/Noise/UWNoiseLibrary.h"
 #include "GameplayTags/UWGameplayTags.h"
 #include "Kismet/GameplayStatics.h"
+#include "Player/Components/UWInteractionComponent.h"
 #include "Sound/SoundAttenuation.h"
 #include "Sound/SoundBase.h"
 
@@ -223,6 +224,8 @@ bool AUWDoor::CanUseBolt(const APawn* User) const
 {
 	if (!IsValid(User) || !User->IsPlayerControlled() || !CanStartInteraction()
 		|| LockType != EUWDoorLockType::InsideBolt || Angle != 0.f) return false;
+	const auto* Interaction = User->FindComponentByClass<UUWInteractionComponent>();
+	if (Interaction && !Interaction->HasFreeHand()) return false;
 	const double LocalY = GetActorTransform().InverseTransformPosition(User->GetActorLocation()).Y;
 	return (bReverseBoltSide ? -LocalY : LocalY) > Panel->GetUnscaledBoxExtent().Y;
 }

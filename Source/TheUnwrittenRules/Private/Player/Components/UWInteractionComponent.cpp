@@ -55,6 +55,7 @@ void UUWInteractionComponent::BeginPlay()
 void UUWInteractionComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	FinishInteraction(true);
+	ReleaseItem(true);
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -87,6 +88,7 @@ UObject* UUWInteractionComponent::FindTarget(FUWInteractionOption& Option, FVect
 		return FMath::PointDistToSegmentSquared(Point, Low, Start) <= FMath::Square(Reach);
 	};
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(Interaction), false, Player);
+	if (Held.IsValid()) Query.AddIgnoredActor(Held.Get());
 	UWorld* World = GetWorld();
 	FHitResult Center;
 	World->LineTraceSingleByChannel(Center, Start, End, ECC_Visibility, Query);
@@ -135,20 +137,22 @@ UObject* UUWInteractionComponent::FindTarget(FUWInteractionOption& Option, FVect
 // 目标不变时避免每帧重建文本和查询按键。
 void UUWInteractionComponent::ShowPrompt(const FText& Text, EUWInteractionHint Hint, const FText& Secondary)
 {
-	if (LastHint == Hint && LastPrompt.EqualTo(Text) && LastSecondary.EqualTo(Secondary)) return;
+	const bool bCanThrow = Held.IsValid() && !PlacementStartZ.IsSet() && Held->Definition->bCanThrow;
+	if (bLastCanThrow == bCanThrow && LastHint == Hint && LastPrompt.EqualTo(Text) && LastSecondary.EqualTo(Secondary)) return;
+	bLastCanThrow = bCanThrow;
 	LastPrompt = Text;
 	LastSecondary = Secondary;
 	LastHint = Hint;
 	if (auto* PC = Cast<AUWPlayerController>(Player->GetController()))
 	{
-		PC->ShowInteractionPrompt(Text, Hint, Secondary);
+		PC->ShowInteractionPrompt(Text, Hint, Secondary, bCanThrow);
 	}
 }
 
 // 按下时重新判定准心，拒绝上一轮检测留下的失效目标。
 bool UUWInteractionComponent::StartInteraction()
 {
-	if (!CanInteract()) return false;
+	if (!CanInteract() || PlacementStartZ.IsSet()) return false;
 	FUWInteractionOption Option;
 	UObject* Target = FindTarget(Option, &InteractionAnchor);
 	if (!IsValid(Target)) return false;
@@ -162,7 +166,7 @@ bool UUWInteractionComponent::StartInteraction()
 		return false;
 	}
 	SetComponentTickInterval(0.f);
-	if (!Held.IsValid() && Duration <= 0.f)
+	if (Duration <= 0.f)
 	{
 		OnStopRequested.ExecuteIfBound(false);
 	}
@@ -178,20 +182,26 @@ bool UUWInteractionComponent::CanReachAnchor() const
 	if (FMath::PointDistToSegmentSquared(InteractionAnchor, Low, Eye) > FMath::Square(Reach)) return false;
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(InteractionAnchor), false, Player);
 	Query.AddIgnoredActor(GetInteractionTarget());
+	if (Held.IsValid()) Query.AddIgnoredActor(Held.Get());
 	return !GetWorld()->LineTraceTestByChannel(Eye, InteractionAnchor, ECC_Visibility, Query);
 }
 
-// 持物保持抓取，普通长按提前松手取消，轻按和持续操作正常结束。
+// 普通长按提前松手取消，轻按和持续操作正常结束。
 void UUWInteractionComponent::ReleaseInteractionInput()
 {
-	if (Held.IsValid()) return;
 	OnStopRequested.ExecuteIfBound(!bTapOrHold || !CanInteract() || !CanReachAnchor());
 }
 
 // 次要操作与主交互共用目标检测，按键当帧重新检查距离、遮挡和操作资格。
 bool UUWInteractionComponent::SecondaryInteraction()
 {
-	if (!CanInteract() || OnStopRequested.IsBound()) return false;
+	if (!CanInteract() || PlacementStartZ.IsSet()) return false;
+	if (Held.IsValid())
+	{
+		DropHeldItem();
+		return true;
+	}
+	if (OnStopRequested.IsBound()) return false;
 	FUWInteractionOption Option;
 	UObject* Target = FindTarget(Option);
 	return IsValid(Target) && !Option.SecondaryPrompt.IsEmpty()
@@ -248,10 +258,26 @@ void UUWInteractionComponent::ReleaseGrip(AUWPhysicsInteractable* Item)
 	}
 }
 
-// 按数据资产选择抓取方式，两条路径共用持有标签和移速效果。
-bool UUWInteractionComponent::StartCarry(AUWPhysicsInteractable* Item)
+// 物品只能通过当前拾取操作启动数据资产授予的持物能力。
+bool UUWInteractionComponent::RequestCarry(AUWPhysicsInteractable* Item)
 {
-	if (!IsValid(Item) || ActiveTarget.Get() != Item || !Item->Definition || !Held.IsExplicitlyNull()) return false;
+	if (ActiveTarget.Get() != Item || !Held.IsExplicitlyNull()) return false;
+	const FGameplayTagContainer Tags(UWGameplayTags::Ability::Investigator::Carry.GetTag());
+	Player->GetAbilitySystemComponent()->TryActivateAbilitiesByTag(Tags, false);
+	return Held.Get() == Item;
+}
+
+// 双手物品占用两只手，重量只控制冲刺限制。
+bool UUWInteractionComponent::HasFreeHand() const
+{
+	return !Held.IsValid() || !Held->Definition->bTwoHanded;
+}
+
+// 按数据资产选择抓取方式，并在抓取成功后应用移速效果。
+bool UUWInteractionComponent::StartCarry()
+{
+	auto* Item = Cast<AUWPhysicsInteractable>(ActiveTarget.Get());
+	if (!Item || !Item->Definition || !Held.IsExplicitlyNull()) return false;
 	const auto* Config = Item->Definition.Get();
 	if (Config->CarryMode == EUWCarryMode::AttachToHand)
 	{
@@ -270,7 +296,6 @@ bool UUWInteractionComponent::StartCarry(AUWPhysicsInteractable* Item)
 	DistanceOffset = 0.f;
 	auto* ASC = Player->GetAbilitySystemComponent();
 	bHeavy = Config->bHeavy;
-	ASC->AddLooseGameplayTag(CarryState::Holding);
 	if (bHeavy)
 	{
 		ASC->AddLooseGameplayTag(CarryState::HoldingHeavy);
@@ -282,8 +307,8 @@ bool UUWInteractionComponent::StartCarry(AUWPhysicsInteractable* Item)
 		Spec.Data->SetSetByCallerMagnitude(UWGameplayTags::Data::Investigator::CarrySpeed, Config->MoveSpeedMultiplier);
 		SpeedEffect = ASC->ApplyGameplayEffectSpecToSelf(*Spec.Data.Get());
 	}
-	NextPlacementPreview = .05f;
-	ShowCarryPrompt();
+	CarryElapsed = 0.f;
+	NextPrompt = 0.f;
 	return true;
 }
 
@@ -320,35 +345,40 @@ bool UUWInteractionComponent::FindPlacement(double& OutZ) const
 	return true;
 }
 
-// 提示与按键使用同一套检测，抬高手后立即恢复普通放下提示。
-void UUWInteractionComponent::ShowCarryPrompt()
+// 同一行提示环境操作、右键轻放或放下，以及可用的投掷键。
+void UUWInteractionComponent::RefreshPrompt()
 {
-	static const FText Place = NSLOCTEXT("UWInteraction", "Place", "轻放");
-	static const FText Drop = NSLOCTEXT("UWInteraction", "Drop", "放下");
-	double Z;
-	const auto Hint = Held->Definition->bCanThrow ? EUWInteractionHint::Throw : EUWInteractionHint::Tap;
-	ShowPrompt(FindPlacement(Z) ? Place : Drop, Hint);
+	FUWInteractionOption Option;
+	if (!OnStopRequested.IsBound()) FindTarget(Option);
+	if (Held.IsValid())
+	{
+		double Z;
+		Option.SecondaryPrompt = FindPlacement(Z) ? NSLOCTEXT("UWInteraction", "Place", "轻放")
+			: NSLOCTEXT("UWInteraction", "Drop", "放下");
+	}
+	const auto Hint = !Option.bShowPrimaryKey ? EUWInteractionHint::Status
+		: Option.HoldSeconds > 0.f && !Option.bTapOrHold ? EUWInteractionHint::Hold : EUWInteractionHint::Tap;
+	ShowPrompt(Option.Prompt, Hint, Option.SecondaryPrompt);
 }
 
 // 只有主动放下才会进入短暂的受控下放，期间保留持物能力和移速限制。
 void UUWInteractionComponent::DropHeldItem()
 {
 	auto* Item = Held.Get();
-	if (!Item || PlacementStartZ.IsSet()) return;
-	if (!CanInteract() || !UpdateCarry())
+	if (!UpdateCarry())
 	{
-		OnStopRequested.ExecuteIfBound(true);
+		OnCarryStopRequested.ExecuteIfBound(true);
 		return;
 	}
 	if (!FindPlacement(PlacementEndZ))
 	{
-		OnStopRequested.ExecuteIfBound(false);
+		OnCarryStopRequested.ExecuteIfBound(false);
 		return;
 	}
 
 	auto* Mesh = Item->Mesh.Get();
 	PlacementStartZ = Mesh->GetComponentLocation().Z;
-	Elapsed = 0.f;
+	CarryElapsed = 0.f;
 	ReleaseGrip(Item);
 	if (!bHandAttached) Mesh->SetSimulatePhysics(false);
 	Mesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
@@ -361,21 +391,25 @@ void UUWInteractionComponent::UpdatePlacement()
 	double Z;
 	if (!FindPlacement(Z) || FMath::Abs(Z - PlacementEndZ) > 1.)
 	{
-		OnStopRequested.ExecuteIfBound(true);
+		OnCarryStopRequested.ExecuteIfBound(true);
 		return;
 	}
-	const float Alpha = FMath::SmoothStep(0.f, Held->Definition->PlacementDuration, Elapsed);
+	const float Alpha = FMath::SmoothStep(0.f, Held->Definition->PlacementDuration, CarryElapsed);
 	FVector Location = Held->GetActorLocation();
 	Location.Z = FMath::Lerp(PlacementStartZ.GetValue(), PlacementEndZ, double(Alpha));
 	Held->SetActorLocation(Location, false, nullptr, ETeleportType::TeleportPhysics);
-	if (Alpha >= 1.f) OnStopRequested.ExecuteIfBound(false);
+	if (Alpha >= 1.f) OnCarryStopRequested.ExecuteIfBound(false);
 }
 
 // 统一解除持物约束，主动投掷才会施加冲量。
 void UUWInteractionComponent::ReleaseItem(bool bCancelled)
 {
+	OnCarryStopRequested.Unbind();
+	if (Held.IsExplicitlyNull()) return;
 	auto* Item = Held.Get();
 	Held.Reset();
+	if (!OnStopRequested.IsBound()) SetComponentTickInterval(.05f);
+	ShowPrompt(FText::GetEmpty());
 	const bool bPlaced = PlacementStartZ.IsSet();
 	if (!bPlaced) ReleaseGrip(Item);
 	PlacementStartZ.Reset();
@@ -398,7 +432,6 @@ void UUWInteractionComponent::ReleaseItem(bool bCancelled)
 	bHandAttached = false;
 	bThrowPending = false;
 	auto* ASC = Player->GetAbilitySystemComponent();
-	ASC->RemoveLooseGameplayTag(CarryState::Holding);
 	if (SpeedEffect.IsValid())
 	{
 		ASC->RemoveActiveGameplayEffect(SpeedEffect);
@@ -419,9 +452,12 @@ void UUWInteractionComponent::FinishInteraction(bool bCancelled)
 	UObject* Target = ActiveTarget.Get();
 	ActiveTarget.Reset();
 	bTapOrHold = false;
-	if (!Held.IsExplicitlyNull()) ReleaseItem(bCancelled);
-	SetComponentTickInterval(.05f);
-	ShowPrompt(FText::GetEmpty());
+	if (Held.IsValid()) NextPrompt = 0.f;
+	else
+	{
+		SetComponentTickInterval(.05f);
+		ShowPrompt(FText::GetEmpty());
+	}
 	if (IsValid(Target))
 	{
 		if (bCancelled) IUWInteractable::Execute_CancelInteraction(Target, Player);
@@ -433,9 +469,9 @@ void UUWInteractionComponent::FinishInteraction(bool bCancelled)
 bool UUWInteractionComponent::ThrowHeldItem()
 {
 	if (PlacementStartZ.IsSet() || !Held.IsValid() || !Held->Definition->bCanThrow
-		|| !OnStopRequested.IsBound()) return false;
+		|| !OnCarryStopRequested.IsBound()) return false;
 	bThrowPending = true;
-	OnStopRequested.Execute(false);
+	OnCarryStopRequested.Execute(false);
 	return true;
 }
 
@@ -503,7 +539,7 @@ bool UUWInteractionComponent::UpdateCarry()
 	Query.AddIgnoredActor(Item);
 	if (FVector::DistSquared(Actual, Eye) > FMath::Square(Reach + BreakDistance)
 		|| GetWorld()->LineTraceTestByChannel(Eye, Actual, ECC_Visibility, Query)
-		|| (Elapsed > .5f && FVector::DistSquared(Actual, Goal.GetLocation()) > FMath::Square(BreakDistance)))
+		|| (CarryElapsed > .5f && FVector::DistSquared(Actual, Goal.GetLocation()) > FMath::Square(BreakDistance)))
 	{
 		return false;
 	}
@@ -511,55 +547,53 @@ bool UUWInteractionComponent::UpdateCarry()
 	return true;
 }
 
-// 拿取和开门锁定目标，普通长按仍需持续瞄准。
+// 独立更新抓取约束与环境交互进度，让持物期间的门也能接收按住和松开。
 void UUWInteractionComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* TickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, TickFunction);
 	if (!CanInteract())
 	{
 		OnStopRequested.ExecuteIfBound(true);
+		OnCarryStopRequested.ExecuteIfBound(true);
 		ShowPrompt(FText::GetEmpty());
 		return;
 	}
-	if (OnStopRequested.IsBound())
+	if (OnCarryStopRequested.IsBound())
 	{
-		Elapsed += DeltaTime;
-		if (!Held.IsExplicitlyNull())
+		CarryElapsed += DeltaTime;
+		if (PlacementStartZ.IsSet()) UpdatePlacement();
+		else if (!UpdateCarry()) OnCarryStopRequested.ExecuteIfBound(true);
+	}
+
+	if (Held.IsValid())
+	{
+		if (!PlacementStartZ.IsSet() && CarryElapsed >= NextPrompt)
 		{
-			if (PlacementStartZ.IsSet()) UpdatePlacement();
-			else if (!UpdateCarry()) OnStopRequested.ExecuteIfBound(true);
-			else if (Elapsed >= NextPlacementPreview)
-			{
-				NextPlacementPreview = Elapsed + .05f;
-				ShowCarryPrompt();
-			}
-			return;
+			NextPrompt = CarryElapsed + .05f;
+			RefreshPrompt();
 		}
-		if (bTapOrHold)
+	}
+	else if (!OnStopRequested.IsBound()) RefreshPrompt();
+	if (!OnStopRequested.IsBound()) return;
+	Elapsed += DeltaTime;
+	if (bTapOrHold)
+	{
+		if (!CanReachAnchor()) OnStopRequested.ExecuteIfBound(true);
+		else if (Duration > 0.f && Elapsed >= Duration)
 		{
-			if (!CanReachAnchor()) OnStopRequested.ExecuteIfBound(true);
-			else if (Duration > 0.f && Elapsed >= Duration)
-			{
-				// 仅在越过长按阈值时启动一次，之后等待玩家松手。
-				Duration = 0.f;
-				IUWInteractable::Execute_UpdateInteraction(ActiveTarget.Get(), Player, 1.f);
-			}
-			return;
+			// 仅在越过长按阈值时启动一次，之后等待玩家松手。
+			Duration = 0.f;
+			IUWInteractable::Execute_UpdateInteraction(ActiveTarget.Get(), Player, 1.f);
 		}
-		FUWInteractionOption Current;
-		if (!ActiveTarget.IsValid() || FindTarget(Current) != ActiveTarget.Get())
-		{
-			OnStopRequested.ExecuteIfBound(true);
-			return;
-		}
-		const float Progress = FMath::Min(Elapsed / Duration, 1.f);
-		IUWInteractable::Execute_UpdateInteraction(ActiveTarget.Get(), Player, Progress);
-		if (Progress >= 1.f) OnStopRequested.ExecuteIfBound(false);
 		return;
 	}
-	FUWInteractionOption Option;
-	FindTarget(Option);
-	const auto Hint = !Option.bShowPrimaryKey ? EUWInteractionHint::Status
-		: Option.HoldSeconds > 0.f && !Option.bTapOrHold ? EUWInteractionHint::Hold : EUWInteractionHint::Tap;
-	ShowPrompt(Option.Prompt, Hint, Option.SecondaryPrompt);
+	FUWInteractionOption Current;
+	if (!ActiveTarget.IsValid() || FindTarget(Current) != ActiveTarget.Get())
+	{
+		OnStopRequested.ExecuteIfBound(true);
+		return;
+	}
+	const float Progress = FMath::Min(Elapsed / Duration, 1.f);
+	IUWInteractable::Execute_UpdateInteraction(ActiveTarget.Get(), Player, Progress);
+	if (Progress >= 1.f) OnStopRequested.ExecuteIfBound(false);
 }

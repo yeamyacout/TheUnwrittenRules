@@ -27,13 +27,6 @@ void UUWGA_Interact::ActivateAbility(FGameplayAbilitySpecHandle Handle, const FG
 	if (!Interaction->StartInteraction() && IsActive()) StopInteraction(true);
 }
 
-// 第二次按下交互键只允许结束已经建立的抓取。
-void UUWGA_Interact::InputPressed(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
-	FGameplayAbilityActivationInfo ActivationInfo)
-{
-	GetInvestigator()->InteractionComponent->DropHeldItem();
-}
-
 // 将松键交给交互组件，按本次操作方式决定是否完成。
 void UUWGA_Interact::InputReleased(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
 	FGameplayAbilityActivationInfo ActivationInfo)
@@ -48,7 +41,7 @@ void UUWGA_Interact::StopInteraction(bool bCancelled)
 	else K2_EndAbility();
 }
 
-// 在能力退出前归还物品，覆盖死亡和失去控制的取消路径。
+// 结束目标交互，取消时通知目标中断操作。
 void UUWGA_Interact::EndAbility(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
 	FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateEndAbility, bool bWasCancelled)
 {

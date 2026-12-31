@@ -410,7 +410,7 @@ bool FUWPushTest::RunTest(const FString& Parameters)
 			Player->SetAbilityInput(Interact, false);
 			Step(10);
 			TestTrue(TEXT("A pushed stone can be picked up"), Player->InteractionComponent->GetHeldItem() == Items[0]);
-			Player->InteractionComponent->OnStopRequested.ExecuteIfBound(true);
+			Player->InteractionComponent->SecondaryInteraction();
 			Player->SetActorLocation(FVector(75, -155, 92), false, nullptr, ETeleportType::TeleportPhysics);
 		}
 		for (auto* Item : Items) Item->Destroy();

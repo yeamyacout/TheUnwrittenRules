@@ -45,16 +45,20 @@ public:
 
 	// 按下交互键时重新检测并执行目标的开始事件。
 	bool StartInteraction();
-	// 松键时按目标类型选择完成、停止或继续持有。
+	// 松开主交互键时只结束当前环境操作。
 	void ReleaseInteractionInput();
 	// 对当前目标执行一次可用的次要交互。
 	bool SecondaryInteraction();
 	// 由交互能力统一完成或取消当前操作。
 	void FinishInteraction(bool bCancelled);
-	// 由物品请求抓住当前目标。
-	bool StartCarry(AUWPhysicsInteractable* Item);
-	// 再次按下交互键，按支撑面距离选择轻放或直接松手。
-	void DropHeldItem();
+	// 通过已授予的持物能力接手本次拾取的目标。
+	bool RequestCarry(AUWPhysicsInteractable* Item);
+	// 由持物能力按配置建立手部挂载或物理约束。
+	bool StartCarry();
+	// 持物能力结束时解除物理约束和移速效果。
+	void ReleaseItem(bool bCancelled);
+	// 按物品配置判断操作时是否还留有空手。
+	bool HasFreeHand() const;
 	// 提交本次投掷，释放时施加冲量。
 	bool ThrowHeldItem();
 	// 将滚轮输入限制在当前持物距离的可调整范围内。
@@ -66,6 +70,7 @@ public:
 
 	DECLARE_DELEGATE_OneParam(FStopInteraction, bool);
 	FStopInteraction OnStopRequested;
+	FStopInteraction OnCarryStopRequested;
 
 protected:
 	// 缓存调查员视角并创建随角色回收的物理约束。
@@ -95,12 +100,12 @@ private:
 	bool UpdateCarry();
 	// 按实际碰撞形状向下检测可供轻放的支撑面。
 	bool FindPlacement(double& OutZ) const;
-	// 根据当前落差显示放下或轻放，保留原有投掷提示。
-	void ShowCarryPrompt();
+	// 合并当前环境目标和持物操作提示。
+	void RefreshPrompt();
 	// 沿竖直方向平滑下放，支撑失效时恢复正常掉落。
 	void UpdatePlacement();
-	// 解除物理约束、移速效果和持有标签。
-	void ReleaseItem(bool bCancelled);
+	// 右键根据支撑面距离选择轻放或直接松手。
+	void DropHeldItem();
 
 	UPROPERTY(Transient)
 	TObjectPtr<AUWInvestigatorCharacter> Player;
@@ -119,10 +124,12 @@ private:
 	float Duration = 0.f;
 	float Elapsed = 0.f;
 	float DistanceOffset = 0.f;
-	float NextPlacementPreview = 0.f;
+	float CarryElapsed = 0.f;
+	float NextPrompt = 0.f;
 	TOptional<double> PlacementStartZ;
 	double PlacementEndZ = 0.;
 	EFirstPersonPrimitiveType OriginalViewType{};
+	bool bLastCanThrow = false;
 	bool bHandAttached = false;
 	bool bHeavy = false;
 	bool bThrowPending = false;

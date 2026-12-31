@@ -147,7 +147,7 @@ void AUWPlayerController::HandleDistance(const FInputActionValue& Value)
 	}
 }
 
-// 将次要操作转发给当前调查员，行为由交互目标提供。
+// 右键统一交给调查员，持物优先放下，空手才操作目标。
 void AUWPlayerController::HandleSecondaryInteraction()
 {
 	if (auto* Investigator = GetInputInvestigator())
@@ -181,13 +181,13 @@ FText AUWPlayerController::KeyFor(FGameplayTag Tag) const
 }
 
 // 只在本地玩家首次对准物品时创建提示，操作名称由目标提供。
-void AUWPlayerController::ShowInteractionPrompt(const FText& Action, EUWInteractionHint Hint, const FText& Secondary)
+void AUWPlayerController::ShowInteractionPrompt(const FText& Action, EUWInteractionHint Hint, const FText& Secondary, bool bCanThrow)
 {
 	if (!IsLocalController() || !GetLocalPlayer() || !InteractionPromptClass)
 	{
 		return;
 	}
-	if (Action.IsEmpty())
+	if (Action.IsEmpty() && Secondary.IsEmpty() && !bCanThrow)
 	{
 		if (Prompt) Prompt->SetPrompt(FText::GetEmpty());
 		return;
@@ -199,22 +199,24 @@ void AUWPlayerController::ShowInteractionPrompt(const FText& Action, EUWInteract
 		Prompt->AddToPlayerScreen();
 	}
 	FText Label = Action;
-	if (Hint != EUWInteractionHint::Status)
+	if (!Action.IsEmpty() && Hint != EUWInteractionHint::Status)
 	{
 		Label = FText::Format(Hint == EUWInteractionHint::Hold ? NSLOCTEXT("UWInput", "Hold", "长按 [{0}]  {1}")
 			: NSLOCTEXT("UWInput", "Use", "[{0}]  {1}"), KeyFor(UWGameplayTags::Input::Interact), Action);
 	}
-	if (Hint == EUWInteractionHint::Throw)
-	{
-		Label = FText::Format(NSLOCTEXT("UWInput", "Throw", "{0}     [{1}]  投掷"), Label, KeyFor(UWGameplayTags::Input::Throw));
-	}
-	else if (!Secondary.IsEmpty())
+	if (!Secondary.IsEmpty())
 	{
 		const FText Key = KeyFor(KnockAction.Get());
 		if (!Key.IsEmpty())
 		{
-			Label = FText::Format(NSLOCTEXT("UWInput", "Secondary", "{0}     [{1}] {2}"), Label, Key, Secondary);
+			Label = Label.IsEmpty()
+				? FText::Format(NSLOCTEXT("UWInput", "SecondaryOnly", "[{0}]  {1}"), Key, Secondary)
+				: FText::Format(NSLOCTEXT("UWInput", "Secondary", "{0}     [{1}] {2}"), Label, Key, Secondary);
 		}
+	}
+	if (bCanThrow)
+	{
+		Label = FText::Format(NSLOCTEXT("UWInput", "Throw", "{0}     [{1}]  投掷"), Label, KeyFor(UWGameplayTags::Input::Throw));
 	}
 	Prompt->SetPrompt(Label);
 }

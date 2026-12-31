@@ -24,7 +24,8 @@ bool UUWGA_Vault::StartAction_Implementation(AUWInvestigatorCharacter* Player)
 		return false;
 	}
 	// 成功起跳才打断交互，翻越探测失败时保留手中的物品。
-	const FGameplayTagContainer Interactions(UWGameplayTags::Ability::Investigator::Interact.GetTag());
+	FGameplayTagContainer Interactions(UWGameplayTags::Ability::Investigator::Interact.GetTag());
+	Interactions.AddTag(UWGameplayTags::Ability::Investigator::Carry);
 	Player->Abilities->CancelAbilities(&Interactions);
 	Player->VaultComponent->OnVaultEnded.AddUObject(this, &ThisClass::OnVaultEnded);
 	FUWGrantedHandles::CancelIfActive(*Player->Abilities, Player->SprintHandle);

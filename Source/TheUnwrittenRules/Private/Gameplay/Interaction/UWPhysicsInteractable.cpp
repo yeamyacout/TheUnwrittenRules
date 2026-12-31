@@ -55,7 +55,9 @@ void AUWPhysicsInteractable::EndPlay(EEndPlayReason::Type Reason)
 FUWInteractionOption AUWPhysicsInteractable::QueryInteraction_Implementation(APawn* User) const
 {
 	FUWInteractionOption Option;
-	if (Definition && !Holder.IsValid() && (bSettled || Mesh->IsSimulatingPhysics()))
+	const auto* Interaction = User ? User->FindComponentByClass<UUWInteractionComponent>() : nullptr;
+	if (Definition && !Holder.IsValid() && (bSettled || Mesh->IsSimulatingPhysics())
+		&& (!Interaction || !Interaction->GetHeldItem()))
 	{
 		Option.Prompt = NSLOCTEXT("UWInteraction", "PickUp", "拿起");
 	}
@@ -66,12 +68,12 @@ FUWInteractionOption AUWPhysicsInteractable::QueryInteraction_Implementation(APa
 bool AUWPhysicsInteractable::BeginInteraction_Implementation(APawn* User)
 {
 	auto* Interaction = User ? User->FindComponentByClass<UUWInteractionComponent>() : nullptr;
-	if (!Interaction || !Definition || Holder.IsValid()) return false;
-	if (!bSettled || Definition->CarryMode == EUWCarryMode::AttachToHand) return Interaction->StartCarry(this);
+	if (!Interaction || Interaction->GetHeldItem() || !Definition || Holder.IsValid()) return false;
+	if (!bSettled || Definition->CarryMode == EUWCarryMode::AttachToHand) return Interaction->RequestCarry(this);
 
 	Mesh->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
 	Mesh->SetSimulatePhysics(true);
-	if (Interaction->StartCarry(this)) return true;
+	if (Interaction->RequestCarry(this)) return true;
 	Settle();
 	return false;
 }

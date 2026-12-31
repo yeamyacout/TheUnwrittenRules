@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Algo/Count.h"
+#include "AbilitySystemComponent.h"
 #include "AssetCompilingManager.h"
 #include "Camera/CameraComponent.h"
 #include "Components/BoxComponent.h"
@@ -320,6 +321,64 @@ bool FUWDoorTest::RunTest(const FString& Parameters)
 			TestFalse(TEXT("Scripted reset"), Other->IsLocked());
 		}
 		Other->Destroy();
+	}
+	// 门向远离调查员的一侧打开，门栓朝向玩家，分别验证两种持有方式。
+	Door->Destroy();
+	const FTransform CarryPose(FRotator::ZeroRotator, FVector(1000, 0, 0));
+	auto* ASC = Player->GetAbilitySystemComponent();
+	for (const TCHAR* Name : {TEXT("Stone"), TEXT("Chair"), TEXT("Mirror")})
+	{
+		const FString Path = FString::Printf(TEXT("/Game/TheUnwrittenRules/Gameplay/Interaction/Blueprints/BP_%s.BP_%s_C"), Name, Name);
+		auto* ItemClass = LoadClass<AUWPhysicsInteractable>(nullptr, *Path);
+		Door = World->SpawnActorDeferred<AUWDoor>(DoorClass, CarryPose);
+		if (!Door || !ItemClass) return false;
+		Door->bReverseBoltSide = true;
+		Door->FinishSpawning(CarryPose);
+		Stand(FVector(1065, -165, 92), 90.f);
+		auto* Item = World->SpawnActor<AUWPhysicsInteractable>(ItemClass, Camera->GetComponentLocation() + FVector(0, 105, 0), FRotator(0, 90, 0));
+		if (!Item || !Item->Definition) return false;
+		Player->SetAbilityInput(Interact, true);
+		Player->SetAbilityInput(Interact, false);
+		Step(45);
+		const FString Label(Name);
+		const bool bOneHand = !Item->Definition->bTwoHanded;
+		if (!TestTrue(Label + TEXT(" pickup ends interaction but keeps carrying"), Carry->GetHeldItem() == Item
+			&& !Carry->GetInteractionTarget() && ASC->HasMatchingGameplayTag(UWGameplayTags::State::Investigator::Holding)
+			&& !ASC->HasMatchingGameplayTag(UWGameplayTags::State::Investigator::Interacting))) return false;
+		TestTrue(Label + TEXT(" bolt requires a free hand"), Door->CanUseBolt(Player) == bOneHand);
+		UseBolt(Door);
+		Step(30);
+		TestTrue(Label + TEXT(" bolt use keeps the item"), Door->IsLocked() == bOneHand && Carry->GetHeldItem() == Item);
+		if (bOneHand)
+		{
+			UseBolt(Door);
+			Step(30);
+		}
+		Aim();
+		Player->SetAbilityInput(Interact, true);
+		Step(36);
+		TestTrue(Label + TEXT(" simultaneous hold and carry"), Carry->GetHeldItem() == Item && Carry->GetInteractionTarget() == Door
+			&& Door->Angle > 0.f && Door->Angle < 30.f && Door->IsMoving());
+		Player->SetAbilityInput(Interact, false);
+		Step(6);
+		TestTrue(Label + TEXT(" releasing E only stops door"), !Door->IsMoving() && Carry->GetHeldItem() == Item);
+		Tap();
+		TestTrue(Label + TEXT(" fast close"), Door->Angle == 0.f && Carry->GetHeldItem() == Item);
+		Tap();
+		TestTrue(Label + TEXT(" fast open"), Door->IsPassable() && Carry->GetHeldItem() == Item);
+		// 门全开后改瞄准靠近门轴的一侧，保持在交互范围内。
+		const FVector Point = Door->Panel->GetComponentTransform().TransformPosition(FVector(-40, 0, 0));
+		PC->SetControlRotation((Point - Camera->GetComponentLocation()).Rotation());
+		Player->SetAbilityInput(Interact, true);
+		Step(36);
+		TestTrue(Label + TEXT(" slow close"), Door->IsMoving() && Door->Angle < Data->OpenAngle && Carry->GetHeldItem() == Item);
+		Player->SetAbilityInput(Interact, false);
+		Heard.Reset();
+		TestTrue(Label + TEXT(" right button releases item"), Carry->SecondaryInteraction());
+		Step(25);
+		TestTrue(Label + TEXT(" drop never knocks"), !Carry->GetHeldItem() && !Heard.Contains(UWGameplayTags::Noise::Door::Knock.GetTag().GetTagName()));
+		Item->Destroy();
+		Door->Destroy();
 	}
 	Test.ForwardErrorMessages(this);
 	return !HasAnyErrors();

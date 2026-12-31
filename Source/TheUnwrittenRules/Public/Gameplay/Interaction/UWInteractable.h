@@ -8,7 +8,6 @@ enum class EUWInteractionHint : uint8
 {
 	Tap,
 	Hold,
-	Throw,
 	Status
 };
 

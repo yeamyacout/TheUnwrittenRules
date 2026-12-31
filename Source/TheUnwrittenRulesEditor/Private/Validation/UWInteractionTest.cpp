@@ -277,6 +277,15 @@ bool FUWInteractionTest::RunTest(const FString& Parameters)
 	Switch->Destroy();
 	auto* Stone = PickUp(TEXT("Stone"), true);
 	if (!Stone) return false;
+	// 持物期间重复按主键不能丢弃手中物品，也不能拿走准心下的第二件。
+	auto* Second = World->SpawnActor<AUWPhysicsInteractable>(Stone->GetClass(),
+		Camera->GetComponentLocation() + PC->GetControlRotation().Vector() * 125.f, FRotator::ZeroRotator);
+	if (!Second) return false;
+	Tap(Input::Interact);
+	TestTrue(TEXT("Primary input keeps first item and rejects a second pickup"),
+		Carry->GetHeldItem() == Stone && IsInHand(Stone) && Second->Mesh->IsSimulatingPhysics()
+		&& IUWInteractable::Execute_QueryInteraction(Second, Player).Prompt.IsEmpty());
+	Second->Destroy();
 	// 检查实际骨骼、运动匹配结果和镜头内位置。
 	auto CheckStonePose = [&](const TCHAR* Stage)
 	{
@@ -361,8 +370,8 @@ bool FUWInteractionTest::RunTest(const FString& Parameters)
 		Player->bIsCrouched && IsInHand(Stone) && Stone->GetActorLocation().Z < Before.Z - 10.);
 	ChangeStance(false);
 	TestTrue(TEXT("Standing again keeps the hand attachment"), !Player->bIsCrouched && IsInHand(Stone));
-	Tap(Input::Interact);
-	TestTrue(TEXT("A second tap detaches the stone and restores simulation"), Released(Stone));
+	Carry->SecondaryInteraction();
+	TestTrue(TEXT("Secondary input detaches the stone and restores simulation"), Released(Stone));
 	Stone->Destroy();
 	Step(18);
 	CheckHands(false,false);
@@ -471,7 +480,7 @@ bool FUWInteractionTest::RunTest(const FString& Parameters)
 		if (!Stone) return false;
 		AActor* Shelf = bHigh ? nullptr : ShelfBelow(Stone, 40.);
 		ImpactPoints.Reset();
-		Tap(Input::Interact);
+		Carry->SecondaryInteraction();
 		TestTrue(TEXT("A regular drop releases immediately"), Released(Stone));
 		for (int32 I = 0; I < 50 && ImpactPoints.IsEmpty(); ++I) Step(1);
 		Step(2);
@@ -493,12 +502,12 @@ bool FUWInteractionTest::RunTest(const FString& Parameters)
 		Step(3);
 		ImpactPoints.Reset();
 		const double InitialZ = Prop->GetActorLocation().Z;
-		Tap(Input::Interact);
+		Carry->SecondaryInteraction();
 		Step(6);
 		const double MidZ = Prop->GetActorLocation().Z;
 		TestTrue(FString(Name) + TEXT(" is lowered smoothly before release"), Carry->GetHeldItem() == Prop
 			&& MidZ < InitialZ - 1. && ASC->HasMatchingGameplayTag(State::Holding));
-		Tap(Input::Interact);
+		Carry->SecondaryInteraction();
 		Tap(Input::Throw);
 		TestTrue(TEXT("Extra input cannot turn placement into a throw"), Carry->GetHeldItem() == Prop);
 		Step(10);
@@ -523,7 +532,7 @@ bool FUWInteractionTest::RunTest(const FString& Parameters)
 	Step(32);
 	ImpactPoints.Reset();
 	const double CrouchZ = Stone->GetActorLocation().Z;
-	Tap(Input::Interact);
+	Carry->SecondaryInteraction();
 	PC->SetControlRotation(FRotator::ZeroRotator);
 	Step(6);
 	TestTrue(TEXT("Crouching and looking down reaches the floor"), Carry->GetHeldItem() == Stone
@@ -548,7 +557,7 @@ bool FUWInteractionTest::RunTest(const FString& Parameters)
 		Step(48);
 		ImpactPoints.Reset();
 		const FVector Initial = Prop->GetActorLocation();
-		Tap(Input::Interact);
+		Carry->SecondaryInteraction();
 		Step(5);
 		TestTrue(FString(Name) + TEXT(" supports crouched placement on a flat floor"), Carry->GetHeldItem() == Prop);
 		Step(15);
@@ -591,7 +600,7 @@ bool FUWInteractionTest::RunTest(const FString& Parameters)
 	if (!Stone) return false;
 	auto* LostShelf = ShelfBelow(Stone, 7.);
 	ImpactPoints.Reset();
-	Tap(Input::Interact);
+	Carry->SecondaryInteraction();
 	Step(5);
 	TestTrue(TEXT("The stone starts a controlled placement"), Carry->GetHeldItem() == Stone);
 	LostShelf->Destroy();
@@ -619,7 +628,7 @@ bool FUWInteractionTest::RunTest(const FString& Parameters)
 	Tap(Input::Interact);
 	TestTrue(TEXT("Standing can pick a small visible object at 207 cm with a slight aim offset"),
 		!Player->bIsCrouched && Carry->GetHeldItem() == GroundStone);
-	if (Carry->GetHeldItem()) Tap(Input::Interact);
+	if (Carry->GetHeldItem()) Carry->SecondaryInteraction();
 	// 挂载会立即移动物品，重新摆回远处再独立验证精准拾取。
 	GroundStone->SetActorLocation(FVector(207,0,6), false, nullptr, ETeleportType::TeleportPhysics);
 	Step(45);
@@ -629,7 +638,7 @@ bool FUWInteractionTest::RunTest(const FString& Parameters)
 	Step(40);
 	TestTrue(TEXT("The distant pickup reaches the hand without being dropped"),
 		Carry->GetHeldItem() == GroundStone && GroundStone->GetActorLocation().Z > 50.);
-	if (Carry->GetHeldItem()) Tap(Input::Interact);
+	if (Carry->GetHeldItem()) Carry->SecondaryInteraction();
 	GroundStone->Destroy();
 	PC->SetControlRotation(FRotator::ZeroRotator);
 	Step(15);
@@ -651,8 +660,8 @@ bool FUWInteractionTest::RunTest(const FString& Parameters)
 	// 中断交互应解除挂载并自然落下，销毁持有物也不得残留状态。
 	Stone = PickUp(TEXT("Stone"));
 	if (!Stone) return false;
-	const FGameplayTagContainer InteractionTags(UWGameplayTags::Ability::Investigator::Interact.GetTag());
-	ASC->CancelAbilities(&InteractionTags);
+	const FGameplayTagContainer CarryTags(UWGameplayTags::Ability::Investigator::Carry.GetTag());
+	ASC->CancelAbilities(&CarryTags);
 	TestTrue(TEXT("Cancelled hand carry drops without throw impulse"), Released(Stone)
 		&& Stone->Mesh->GetPhysicsLinearVelocity().Size2D() < 150.);
 	Stone->Destroy();
@@ -841,7 +850,8 @@ bool FUWInteractionTest::RunTest(const FString& Parameters)
 			PC->SetControlRotation(FRotator::ZeroRotator);
 			Step(30);
 			const double HeldX = Prop->GetActorLocation().X;
-			Tap(bThrow ? Input::Throw : Input::Interact);
+			if (bThrow) Tap(Input::Throw);
+			else Carry->SecondaryInteraction();
 			Step(12);
 			if (bThrow)
 			{
@@ -870,6 +880,26 @@ bool FUWInteractionTest::RunTest(const FString& Parameters)
 		Step(5);
 	}
 
+	// 空地起跨失败时继续持物，真正翻越时两种握持方式都要释放。
+	for (const TCHAR* Name : {TEXT("Stone"), TEXT("Chair")})
+	{
+		Player->SetActorLocationAndRotation(FVector(0, 9000, 92), FRotator::ZeroRotator, false, nullptr, ETeleportType::TeleportPhysics);
+		PC->SetControlRotation(FRotator::ZeroRotator);
+		Step(20);
+		auto* Prop = PickUp(Name);
+		if (!Prop) return false;
+		Tap(Input::Vault);
+		TestTrue(FString(Name) + TEXT(" failed vault preserves carry"), !Player->IsVaulting() && Carry->GetHeldItem() == Prop);
+		auto* Obstacle = Block(FVector(90, 9000, 36), FVector(10, 180, 36));
+		Tap(Input::Vault);
+		TestTrue(FString(Name) + TEXT(" successful vault releases carry"), Player->IsVaulting() && !Carry->GetHeldItem()
+			&& !ASC->HasMatchingGameplayTag(State::Holding) && !ASC->HasMatchingGameplayTag(State::BlockSprint));
+		Prop->Destroy();
+		Step(110);
+		Obstacle->Destroy();
+	}
+	Player->SetActorLocation(Home, false, nullptr, ETeleportType::TeleportPhysics);
+	Step(10);
 	Chair = PickUp(TEXT("Chair"));
 	if (!Chair) return false;
 	Chair->Destroy();

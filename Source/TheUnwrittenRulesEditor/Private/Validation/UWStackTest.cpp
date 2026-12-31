@@ -160,7 +160,7 @@ bool FUWStackTest::RunTest(const FString& Parameters)
 	const double Surface = Seat->GetActorLocation().Z + 2.5;
 	const double Start = Bottom(Held);
 	TestFalse(TEXT("Chair is fixed before gentle placement"), Seat->Mesh->IsSimulatingPhysics());
-	Tap();
+	Player->InteractionComponent->SecondaryInteraction();
 	Step(6);
 	TestTrue(TEXT("Mirror lowers gently toward the chair"), Player->InteractionComponent->GetHeldItem() == Held
 		&& Bottom(Held) < Start - 1. && Bottom(Held) >= Surface - .5);
@@ -174,7 +174,7 @@ bool FUWStackTest::RunTest(const FString& Parameters)
 	Tap();
 	TestTrue(TEXT("Taking the supporting chair releases the mirror"),
 		Player->InteractionComponent->GetHeldItem() == Seat && Held->Mesh->IsSimulatingPhysics());
-	Player->InteractionComponent->OnStopRequested.ExecuteIfBound(true);
+	Player->InteractionComponent->SecondaryInteraction();
 	Test.ForwardErrorMessages(this);
 	return !HasAnyErrors();
 }

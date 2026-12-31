@@ -83,6 +83,7 @@ namespace UWGameplayTags
 
 	namespace Ability::Investigator
 	{
+		UE_DEFINE_GAMEPLAY_TAG(Carry, "Ability.Investigator.Carry");
 		UE_DEFINE_GAMEPLAY_TAG(Interact, "Ability.Investigator.Interact");
 		UE_DEFINE_GAMEPLAY_TAG(Throw, "Ability.Investigator.Throw");
 		UE_DEFINE_GAMEPLAY_TAG(Sprint, "Ability.Investigator.Sprint");

@@ -45,7 +45,7 @@ public:
 	TSubclassOf<UUWInteractionPrompt> InteractionPromptClass;
 
 	// 根据当前映射生成简短的交互提示。
-	void ShowInteractionPrompt(const FText& Action, EUWInteractionHint Hint, const FText& Secondary);
+	void ShowInteractionPrompt(const FText& Action, EUWInteractionHint Hint, const FText& Secondary, bool bCanThrow);
 
 protected:
 	// 切换调查员时移除旧目标提示。
