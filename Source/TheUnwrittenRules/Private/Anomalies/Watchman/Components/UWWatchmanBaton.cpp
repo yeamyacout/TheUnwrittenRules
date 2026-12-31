@@ -23,7 +23,8 @@ void UUWWatchmanComponent::PlayBatonSound(USoundBase* Sound) const
 	if (Sound)
 	{
 		const FVector Point = Baton ? Baton->GetComponentLocation() : GetOwner()->GetActorLocation();
-		UGameplayStatics::PlaySoundAtLocation(this, Sound, Point, 1.f, 1.f, 0.f, Definition->Attenuation);
+		UGameplayStatics::PlaySoundAtLocation(this, Sound, Point,
+			UUWNoiseLibrary::ListenerTransmission(GetOwner(), Point), 1.f, 0.f, Definition->Attenuation);
 	}
 }
 

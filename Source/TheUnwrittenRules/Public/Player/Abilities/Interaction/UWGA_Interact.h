@@ -20,7 +20,7 @@ protected:
 	// 再次按下交互键时正常放下物体。
 	virtual void InputPressed(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
 		FGameplayAbilityActivationInfo ActivationInfo) override;
-	// 长按交互提前松键时取消，切换式持物不受影响。
+	// 让组件根据本次交互方式处理松键。
 	virtual void InputReleased(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
 		FGameplayAbilityActivationInfo ActivationInfo) override;
 	// 正常完成或被取消时统一收回物理约束和目标状态。

@@ -17,6 +17,14 @@
 	],
 	"Plugins": [
 		{
+			"Name": "SignificanceManager",
+			"Enabled": true
+		},
+		{
+			"Name": "AnimationBudgetAllocator",
+			"Enabled": true
+		},
+		{
 			"Name": "GameplayAbilities",
 			"Enabled": true
 		},

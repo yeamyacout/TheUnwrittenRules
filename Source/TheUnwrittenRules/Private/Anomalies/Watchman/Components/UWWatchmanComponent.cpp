@@ -2,6 +2,8 @@
 
 #include "AbilitySystemComponent.h"
 #include "AIController.h"
+#include "Anomalies/Watchman/AI/UWWatchmanAIController.h"
+#include "Gameplay/Noise/UWNoiseLibrary.h"
 #include "AISystem.h"
 #include "Animation/AnimMontage.h"
 #include "Anomalies/Base/UWAnomalyCharacter.h"
@@ -18,6 +20,7 @@
 #include "Gameplay/Patrol/UWPatrolRoute.h"
 #include "GameplayTags/UWGameplayTags.h"
 #include "Player/UWInvestigatorCharacter.h"
+#include "Sound/SoundAttenuation.h"
 #include "TimerManager.h"
 
 namespace UW::Watchman
@@ -58,7 +61,12 @@ void UUWWatchmanComponent::BeginPlay()
 	Baton = Cast<UStaticMeshComponent>(Body->FindComponentByTag(UStaticMeshComponent::StaticClass(), TEXT("WatchmanBaton")));
 	if (Body->HasAuthority())
 	{
-		Body->AnomalyComponent->OnAnomalyReady.AddUniqueDynamic(this, &ThisClass::Refresh);
+		// 多留一次视角采样的移动余量，避免刚进入可听范围时丢失落脚通知。
+		if (Definition->FootstepAttenuation)
+		{
+			Body->AnomalyComponent->ProtectAnimationRange(Definition->FootstepAttenuation->Attenuation.GetMaxDimension() + 200.f);
+		}
+		Body->AnomalyComponent->OnAnomalyReady.AddUniqueDynamic(this, &ThisClass::RefreshMemory);
 		Body->AnomalyComponent->OnAnomalyDeath.AddUniqueDynamic(this, &ThisClass::Died);
 		Body->GetCapsuleComponent()->OnComponentHit.AddUniqueDynamic(this, &ThisClass::OnBodyHit);
 		Body->OnActorEndOverlap.AddUniqueDynamic(this, &ThisClass::LeftZone);
@@ -72,7 +80,7 @@ void UUWWatchmanComponent::EndPlay(const EEndPlayReason::Type Reason)
 	GetWorld()->GetTimerManager().ClearAllTimersForObject(this);
 	if (auto* Body = GetOwner<AUWAnomalyCharacter>())
 	{
-		Body->AnomalyComponent->OnAnomalyReady.RemoveDynamic(this, &ThisClass::Refresh);
+		Body->AnomalyComponent->OnAnomalyReady.RemoveDynamic(this, &ThisClass::RefreshMemory);
 		Body->AnomalyComponent->OnAnomalyDeath.RemoveDynamic(this, &ThisClass::Died);
 		Body->GetCapsuleComponent()->OnComponentHit.RemoveDynamic(this, &ThisClass::OnBodyHit);
 		Body->OnActorEndOverlap.RemoveDynamic(this, &ThisClass::LeftZone);
@@ -120,6 +128,8 @@ void UUWWatchmanComponent::ControllerChanged(APawn* Pawn, AController* Previous,
 	ImpactLocation.Reset();
 	FocusTarget.Reset();
 	State = EUWWatchmanState::Patrol;
+	Body->AnomalyComponent->SetCriticalActivity(false);
+	PatrolInterval = 0.f;
 	if (Definition)
 	{
 		Body->GetCharacterMovement()->MaxWalkSpeed = Definition->PatrolSpeed;
@@ -157,9 +167,9 @@ void UUWWatchmanComponent::StartListening()
 	if (Definition && State == EUWWatchmanState::Patrol && !bActing)
 	{
 		State = EUWWatchmanState::Listen;
-		GetWorld()->GetTimerManager().SetTimer(ListenTimer, this, &ThisClass::Refresh,
+		GetWorld()->GetTimerManager().SetTimer(ListenTimer, this, &ThisClass::RefreshMemory,
 			FMath::FRandRange(Definition->ListenMin, Definition->ListenMax), false);
-		Refresh();
+		RefreshMemory();
 	}
 }
 
@@ -174,7 +184,7 @@ void UUWWatchmanComponent::ArriveAtImpact()
 	}
 	GetWorld()->GetTimerManager().SetTimer(ListenTimer, this, &ThisClass::AbandonImpact,
 		FMath::FRandRange(Definition->ListenMin, Definition->ListenMax), false);
-	Refresh();
+	RefreshMemory();
 }
 
 // 静听结束或无法到达时撤销声源，保留仍然有效的个人违规记录。
@@ -183,7 +193,7 @@ void UUWWatchmanComponent::AbandonImpact()
 	if (!ImpactLocation.IsSet()) return;
 	GetWorld()->GetTimerManager().ClearTimer(ListenTimer);
 	ImpactLocation.Reset();
-	Refresh();
+	RefreshMemory();
 }
 
 // 身体碰撞只授权本次挥棍，不把接触写进听觉违规记录。
@@ -223,8 +233,12 @@ void UUWWatchmanComponent::Hear(AActor* Source, const FVector& Location, float L
 	{
 		return;
 	}
+	const bool bDead = Body->AnomalyComponent->IsAnomalyDead();
+	const float Transmission = UUWNoiseLibrary::DoorTransmission(Source, Location, bDead ? BatonRest : Body->GetActorLocation());
+	if (Transmission <= 0.f) return;
+	Loudness *= Transmission;
 	const double Now = GetWorld()->GetTimeSeconds();
-	if (Body->AnomalyComponent->IsAnomalyDead())
+	if (bDead)
 	{
 		if (!bPermanentlyDead && !bReviving && Now > DeathTime && Loudness >= Definition->WakeThreshold
 			&& FVector::DistSquared(Location, BatonRest) <= FMath::Square(Definition->WakeRadius))
@@ -243,10 +257,13 @@ void UUWWatchmanComponent::Hear(AActor* Source, const FVector& Location, float L
 		&& Source->IsA<AUWInvestigatorCharacter>();
 	const bool bHeard = bWalk
 		? Definition->WalkHearingRadius > 0.f && FVector::DistSquared(Location, Body->GetNavAgentLocation())
-			<= FMath::Square(FMath::Min(Range, Definition->WalkHearingRadius))
-		: Loudness >= Definition->NoiseThreshold && FVector::DistSquared(Location, Body->GetActorLocation()) <= FMath::Square(Range);
+			<= FMath::Square(FMath::Min(Range, Definition->WalkHearingRadius) * Transmission)
+		: Loudness >= Definition->NoiseThreshold && FVector::DistSquared(Location, Body->GetActorLocation()) <= FMath::Square(Range * Transmission);
 	if (!Body->AnomalyComponent->IsAnomalyReady() || !bHeard) return;
-	if (NoiseTag == UWGameplayTags::Noise::Interaction::Impact.GetTag().GetTagName())
+	const FGameplayTag Tag = FGameplayTag::RequestGameplayTag(NoiseTag, false);
+	// 摩擦声用推门者排除自身听觉，其他巡夜人只调查物品位置。
+	if (Tag == UWGameplayTags::Noise::Interaction::Impact.GetTag() || Tag == UWGameplayTags::Noise::Interaction::Scrape.GetTag()
+		|| Tag.MatchesTag(UWGameplayTags::Noise::Door::Root))
 	{
 		if (State == EUWWatchmanState::Execute) return;
 		ImpactLocation = Location;
@@ -258,13 +275,13 @@ void UUWWatchmanComponent::Hear(AActor* Source, const FVector& Location, float L
 		if (ImpactLocation.IsSet() && GetWorld()->GetTimerManager().IsTimerActive(ListenTimer)
 			&& Source->IsA<AUWInvestigatorCharacter>() && WithinReach(Source, Definition->InvestigationBreathRadius))
 		{
-			Refresh();
+			RefreshMemory();
 			return;
 		}
 		ImpactLocation.Reset();
 	}
 	GetWorld()->GetTimerManager().ClearTimer(ListenTimer);
-	Refresh();
+	RefreshMemory();
 }
 
 // 只有实际敲棍且宽限期已过，新的违规才会升级为追猎。
@@ -328,8 +345,34 @@ bool UUWWatchmanComponent::WithinReach(const AActor* Target, float Radius, doubl
 	return !GetWorld()->LineTraceTestByChannel(From, To, ECC_Visibility, Query);
 }
 
-// 行为树、定时器和能力回调都重新核对接触对象。
+// 蓝图服务保留原入口，只有它负责驱动通行检查。
 void UUWWatchmanComponent::Refresh()
+{
+	const auto* Body = GetOwner<AUWAnomalyCharacter>();
+	if (!Body || !Definition || !Body->AnomalyComponent->IsAnomalyReady()) return;
+	// 蓝图 Service 保持原节拍，只错开远处巡逻的目标维护与门检测。
+	const float Score = Body->AnomalyComponent->GetActivitySignificance();
+	const float Interval = Score >= 1.f ? 0.f : (Score >= .5f ? Definition->MediumRefreshInterval : Definition->FarRefreshInterval);
+	if (Interval > 0.f)
+	{
+		const double Now = GetWorld()->GetTimeSeconds();
+		if (PatrolInterval != Interval)
+		{
+			PatrolInterval = Interval;
+			NextPatrolRefresh = Now + FMath::FRandRange(0.f, Interval);
+		}
+		if (Now < NextPatrolRefresh) return;
+		NextPatrolRefresh = FMath::Max(Now, NextPatrolRefresh + Interval);
+	}
+	else PatrolInterval = 0.f;
+
+	TRACE_CPUPROFILER_EVENT_SCOPE(UW_WatchmanServiceWork);
+	RefreshMemory();
+	if (auto* AI = Cast<AUWWatchmanAIController>(Body->GetController())) AI->UpdateDoorPassage();
+}
+
+// 听觉、动作和静听事件只重选目标，避免在行为树切换移动任务前操作旧路径的门。
+void UUWWatchmanComponent::RefreshMemory()
 {
 	RefreshTargets(nullptr);
 }
@@ -419,6 +462,7 @@ void UUWWatchmanComponent::RefreshTargets(AActor* ValidatedContact)
 		State = bListening ? EUWWatchmanState::Listen : EUWWatchmanState::Patrol;
 		BB->ClearValue(SoundKey);
 	}
+	Body->AnomalyComponent->SetCriticalActivity(State != EUWWatchmanState::Patrol && State != EUWWatchmanState::Listen);
 	Body->GetCharacterMovement()->MaxWalkSpeed = State == EUWWatchmanState::Hunt ? Definition->HuntSpeed
 		: (State == EUWWatchmanState::Alert || State == EUWWatchmanState::Investigate) ? Definition->AlertSpeed : Definition->PatrolSpeed;
 	BB->SetValueAsObject(TargetKey, Best);
@@ -508,5 +552,5 @@ void UUWWatchmanComponent::FinishAction()
 {
 	if (State == EUWWatchmanState::Execute) ContactTarget.Reset();
 	bActing = false;
-	Refresh();
+	RefreshMemory();
 }

@@ -12,6 +12,7 @@
 #include "GameFramework/Pawn.h"
 #include "Engine/World.h"
 #include "GameplayTags/UWGameplayTags.h"
+#include "Gameplay/Noise/UWNoiseLibrary.h"
 
 // 使用实际水平速度驱动现有全身走跑混合空间。
 void UUWWatchmanAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
@@ -71,7 +72,8 @@ void UUWWatchmanAnimInstance::PlayFootstep(bool bRunning, bool bRightFoot)
 		LastStepIndex = Index;
 		static const FName Left(TEXT("foot_l")), Right(TEXT("foot_r"));
 		const FVector Point = GetSkelMeshComponent()->GetSocketLocation(bRightFoot ? Right : Left);
-		UGameplayStatics::PlaySoundAtLocation(this, Sound, Point, Volume, FMath::FRandRange(.975f, 1.025f), 0.f, Data->FootstepAttenuation);
+		UGameplayStatics::PlaySoundAtLocation(this, Sound, Point,
+			Volume * UUWNoiseLibrary::ListenerTransmission(Body, Point), FMath::FRandRange(.975f, 1.025f), 0.f, Data->FootstepAttenuation);
 	}
 }
 

@@ -68,6 +68,11 @@ void AUWPlayerController::SetupInputComponent()
 		Enhanced->BindAction(Distance, ETriggerEvent::Triggered, this, &ThisClass::HandleDistance);
 	}
 
+	if (const auto* Secondary = ResolveAction(TEXT("KnockAction"), KnockAction, EInputActionValueType::Boolean))
+	{
+		Enhanced->BindAction(Secondary, ETriggerEvent::Started, this, &ThisClass::HandleSecondaryInteraction);
+	}
+
 	TSet<const UInputAction*> Actions;
 	TSet<FGameplayTag> BoundTags;
 	for (int32 Index = 0; Index < AbilityInputs.Num(); ++Index)
@@ -142,33 +147,41 @@ void AUWPlayerController::HandleDistance(const FInputActionValue& Value)
 	}
 }
 
+// 将次要操作转发给当前调查员，行为由交互目标提供。
+void AUWPlayerController::HandleSecondaryInteraction()
+{
+	if (auto* Investigator = GetInputInvestigator())
+	{
+		Investigator->InteractionComponent->SecondaryInteraction();
+	}
+}
+
 // 从当前增强输入配置读取提示键，优先显示键鼠绑定。
-FText AUWPlayerController::KeyFor(FGameplayTag Tag) const
+FText AUWPlayerController::KeyFor(const UInputAction* Action) const
 {
 	const auto* Local = GetLocalPlayer();
-	if (const auto* Subsystem = Local ? Local->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>() : nullptr)
+	const auto* Subsystem = Local ? Local->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>() : nullptr;
+	if (!Subsystem || !Action) return FText::GetEmpty();
+	const auto Keys = Subsystem->QueryKeysMappedToAction(Action);
+	for (const auto& Key : Keys)
 	{
-		for (const auto& Row : AbilityInputs)
-		{
-			if (Row.InputTag == Tag && Row.Action.IsValid())
-			{
-				const auto Keys = Subsystem->QueryKeysMappedToAction(Row.Action.Get());
-				for (const auto& Key : Keys)
-				{
-					if (!Key.IsGamepadKey())
-					{
-						return Key.GetDisplayName();
-					}
-				}
-				if (Keys.Num()) return Keys[0].GetDisplayName();
-			}
-		}
+		if (!Key.IsGamepadKey()) return Key.GetDisplayName();
+	}
+	return Keys.IsEmpty() ? FText::GetEmpty() : Keys[0].GetDisplayName();
+}
+
+// 通过能力输入标签查找已绑定的动作。
+FText AUWPlayerController::KeyFor(FGameplayTag Tag) const
+{
+	for (const auto& Row : AbilityInputs)
+	{
+		if (Row.InputTag == Tag) return KeyFor(Row.Action.Get());
 	}
 	return FText::GetEmpty();
 }
 
 // 只在本地玩家首次对准物品时创建提示，操作名称由目标提供。
-void AUWPlayerController::ShowInteractionPrompt(const FText& Action, bool bHold, bool bCanThrow)
+void AUWPlayerController::ShowInteractionPrompt(const FText& Action, EUWInteractionHint Hint, const FText& Secondary)
 {
 	if (!IsLocalController() || !GetLocalPlayer() || !InteractionPromptClass)
 	{
@@ -185,11 +198,25 @@ void AUWPlayerController::ShowInteractionPrompt(const FText& Action, bool bHold,
 		if (!Prompt) return;
 		Prompt->AddToPlayerScreen();
 	}
-	const FText Key = KeyFor(UWGameplayTags::Input::Interact);
-	const FText Label = FText::Format(bHold ? NSLOCTEXT("UWInput", "Hold", "长按 [{0}]  {1}")
-		: NSLOCTEXT("UWInput", "Use", "[{0}]  {1}"), Key, Action);
-	Prompt->SetPrompt(bCanThrow ? FText::Format(NSLOCTEXT("UWInput", "Throw", "{0}     [{1}]  投掷"),
-		Label, KeyFor(UWGameplayTags::Input::Throw)) : Label);
+	FText Label = Action;
+	if (Hint != EUWInteractionHint::Status)
+	{
+		Label = FText::Format(Hint == EUWInteractionHint::Hold ? NSLOCTEXT("UWInput", "Hold", "长按 [{0}]  {1}")
+			: NSLOCTEXT("UWInput", "Use", "[{0}]  {1}"), KeyFor(UWGameplayTags::Input::Interact), Action);
+	}
+	if (Hint == EUWInteractionHint::Throw)
+	{
+		Label = FText::Format(NSLOCTEXT("UWInput", "Throw", "{0}     [{1}]  投掷"), Label, KeyFor(UWGameplayTags::Input::Throw));
+	}
+	else if (!Secondary.IsEmpty())
+	{
+		const FText Key = KeyFor(KnockAction.Get());
+		if (!Key.IsEmpty())
+		{
+			Label = FText::Format(NSLOCTEXT("UWInput", "Secondary", "{0}     [{1}] {2}"), Label, Key, Secondary);
+		}
+	}
+	Prompt->SetPrompt(Label);
 }
 
 // 控制器跨重生存在，切换目标时先隐藏上一个调查员的提示。

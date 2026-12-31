@@ -110,6 +110,7 @@ void UUWAnomalyComponent::InitializeAnomaly(UUWAnomalyDefinition* Definition)
 			return;
 		}
 	}
+	RegisterSignificance(*Definition);
 	BehaviorTree = Config.BehaviorTree;
 	StartBehavior();
 }
@@ -190,6 +191,7 @@ bool UUWAnomalyComponent::Die(AActor* Killer)
 		return false;
 	}
 	bDead = true;
+	UnregisterSignificance();
 	bReady = false;
 	auto* Pawn = CastChecked<APawn>(GetOwner());
 	GetWorld()->GetTimerManager().ClearTimer(PendingBehavior);
@@ -227,6 +229,7 @@ void UUWAnomalyComponent::ShutdownAnomaly()
 		return;
 	}
 
+	UnregisterSignificance();
 	bReady = false;
 	bAnnouncedReady = false;
 	bGASReady = false;

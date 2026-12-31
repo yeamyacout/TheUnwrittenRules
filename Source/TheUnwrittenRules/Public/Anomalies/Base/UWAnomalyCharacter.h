@@ -17,7 +17,9 @@ class THEUNWRITTENRULES_API AUWAnomalyCharacter : public ACharacter, public IAbi
 
 public:
 	// 配置移动型怪异的转向、AI 和能力组件。
-	AUWAnomalyCharacter();
+	AUWAnomalyCharacter(const FObjectInitializer& ObjectInitializer);
+	// 按怪异重要性分配动画预算，最高档始终更新骨骼和通知。
+	void SetAnimationSignificance(float Significance);
 	// 返回当前怪异的能力系统组件。
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
 

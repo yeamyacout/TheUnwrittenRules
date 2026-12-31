@@ -21,6 +21,12 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="无眼巡夜人|听觉", meta=(DisplayName="巡逻听觉半径", ClampMin="0.01", Units="cm"))
 	float HearingRadius = 2800.0f;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="移动怪异|性能", meta=(DisplayName="中距离巡逻刷新间隔", ClampMin="0.1", Units="s"))
+	float MediumRefreshInterval = .3f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="移动怪异|性能", meta=(DisplayName="远距离巡逻刷新间隔", ClampMin="0.1", Units="s"))
+	float FarRefreshInterval = 1.f;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="无眼巡夜人|听觉", meta=(DisplayName="静听、警戒与追猎听觉半径", ClampMin="0.01", Units="cm"))
 	float ListeningRadius = 3600.0f;
 

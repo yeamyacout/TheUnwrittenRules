@@ -16,4 +16,8 @@ public:
 	// 启动当前怪异指定的行为树。
 	UFUNCTION(BlueprintNativeEvent, Category="Anomaly|AI")
 	void StartAnomalyBehavior(UBehaviorTree* BehaviorTree);
+
+protected:
+	// 固定型怪异无需持续朝向更新，保留移动型和自定义蓝图 Tick。
+	virtual void OnPossess(APawn* InPawn) override;
 };

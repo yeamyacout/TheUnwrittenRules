@@ -21,6 +21,7 @@
 #include "Perception/AIPerceptionComponent.h"
 #include "Perception/AISenseConfig_Hearing.h"
 #include "Perception/AISense_Hearing.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "PhysicsEngine/PhysicsHandleComponent.h"
 #include "Player/Components/UWInteractionComponent.h"
 #include "Player/Data/UWInvestigatorDefinition.h"
@@ -70,14 +71,20 @@ bool FUWInteractionTest::RunTest(const FString& Parameters)
 	};
 	Block(FVector(0,0,-10),FVector(3000,12000,10));
 	auto* Wall = Block(FVector(340,0,160),FVector(10,500,160));
-	auto* Ear = NewObject<UAIPerceptionComponent>(Wall);
-	auto* Hearing = NewObject<UAISenseConfig_Hearing>(Ear);
-	Hearing->HearingRange = 4000.f;
-	Hearing->DetectionByAffiliation.bDetectEnemies = true;
-	Hearing->DetectionByAffiliation.bDetectFriendlies = true;
-	Hearing->DetectionByAffiliation.bDetectNeutrals = true;
-	Ear->ConfigureSense(*Hearing);
-	Ear->RegisterComponent();
+	// 使用相同听力的近远两个听者，区分物品传播半径和听者自身的上限。
+	auto AddEar = [](AActor* Owner)
+	{
+		auto* Listener = NewObject<UAIPerceptionComponent>(Owner);
+		auto* Hearing = NewObject<UAISenseConfig_Hearing>(Listener);
+		Hearing->HearingRange = 4000.f;
+		Hearing->DetectionByAffiliation.bDetectEnemies = true;
+		Hearing->DetectionByAffiliation.bDetectFriendlies = true;
+		Hearing->DetectionByAffiliation.bDetectNeutrals = true;
+		Listener->ConfigureSense(*Hearing);
+		Listener->RegisterComponent();
+		return Listener;
+	};
+	auto* Ear = AddEar(Wall);
 
 	auto* Player = World->SpawnActor<AUWInvestigatorCharacter>(PlayerClass,FVector(0,0,92),FRotator::ZeroRotator);
 	auto* PC = World->SpawnActor<AUWPlayerController>(ControllerClass);
@@ -243,10 +250,15 @@ bool FUWInteractionTest::RunTest(const FString& Parameters)
 	Tap(Input::Interact);
 	TestEqual(TEXT("Cannot use a switch through a wall"), Switch->Starts, 0);
 	Screen->Destroy();
+	TestFalse(TEXT("A target with no secondary action ignores it"), Carry->SecondaryInteraction());
+	Switch->bOfferSecondary = true;
+	TestTrue(TEXT("A switch can receive secondary input without a primary interaction"),
+		Carry->SecondaryInteraction() && Switch->SecondaryCount == 1 && Switch->Starts == 0 && Switch->Completed == 0);
 	Tap(Input::Interact);
 	TestTrue(TEXT("Tap completes once"), Switch->Starts == 1 && Switch->Completed == 1);
 	Switch->Duration = .35f;
 	Player->SetAbilityInput(Input::Interact, true);
+	TestFalse(TEXT("A primary hold prevents a secondary action"), Carry->SecondaryInteraction());
 	Step(8);
 	Player->SetAbilityInput(Input::Interact, false);
 	TestTrue(TEXT("Short hold cancels without completing"), Switch->Cancelled == 1 && Switch->Completed == 1
@@ -441,6 +453,155 @@ bool FUWInteractionTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Deflected stone still locks after landing"), Stone->Mesh->IsSimulatingPhysics());
 	Stone->Destroy();
 
+	// 在真实持物位置下方搭建临时桌面，测试不使用物体原点到地面的高度。
+	auto ShelfBelow = [&](const AUWPhysicsInteractable* Prop, double Clearance)
+	{
+		// 木椅的根网格只有坐垫，支撑面必须放在复合碰撞体的椅腿下方。
+		const FBox Bounds = Prop->Mesh->GetBodySetup()->AggGeom.CalcAABB(Prop->GetActorTransform());
+		auto* Shelf = Block(Bounds.GetCenter() - FVector(0, 0, Bounds.GetExtent().Z + Clearance + 2.), FVector(50, 50, 2));
+		CastChecked<UBoxComponent>(Shelf->GetRootComponent())->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+		return Shelf;
+	};
+	auto* FarWall = Block(FVector(1370,0,110), FVector(2,2,2));
+	auto* FarEar = AddEar(FarWall);
+	// 中落差只传到近处，超过满响高度时远处也能听见同一件物品。
+	for (bool bHigh : {false, true})
+	{
+		Stone = PickUp(TEXT("Stone"));
+		if (!Stone) return false;
+		AActor* Shelf = bHigh ? nullptr : ShelfBelow(Stone, 40.);
+		ImpactPoints.Reset();
+		Tap(Input::Interact);
+		TestTrue(TEXT("A regular drop releases immediately"), Released(Stone));
+		for (int32 I = 0; I < 50 && ImpactPoints.IsEmpty(); ++I) Step(1);
+		Step(2);
+		TestTrue(TEXT("The nearby listener hears the first impact at the support"), !ImpactPoints.IsEmpty()
+			&& FMath::Abs(ImpactPoints[0].Z - (Shelf ? Shelf->GetActorLocation().Z + 2. : 0.)) < 5.);
+		TestEqual(TEXT("Only the high drop reaches the distant listener"), FarEar->GetActorInfo(*Stone) != nullptr, bHigh);
+		Stone->Destroy();
+		if (Shelf) Shelf->Destroy();
+		Step(8);
+	}
+	FarWall->Destroy();
+
+	// 轻放期间仍处于持有状态，不允许重复按键或投掷改变已经选定的动作。
+	for (const TCHAR* Name : {TEXT("Stone"), TEXT("Chair"), TEXT("Mirror")})
+	{
+		auto* Prop = PickUp(Name);
+		if (!Prop) return false;
+		auto* Shelf = ShelfBelow(Prop, 8.);
+		Step(3);
+		ImpactPoints.Reset();
+		const double InitialZ = Prop->GetActorLocation().Z;
+		Tap(Input::Interact);
+		Step(6);
+		const double MidZ = Prop->GetActorLocation().Z;
+		TestTrue(FString(Name) + TEXT(" is lowered smoothly before release"), Carry->GetHeldItem() == Prop
+			&& MidZ < InitialZ - 1. && ASC->HasMatchingGameplayTag(State::Holding));
+		Tap(Input::Interact);
+		Tap(Input::Throw);
+		TestTrue(TEXT("Extra input cannot turn placement into a throw"), Carry->GetHeldItem() == Prop);
+		Step(10);
+		AddInfo(FString::Printf(TEXT("Place %s: start %.1f, middle %.1f, release %.1f, events %d"), Name,
+			InitialZ, MidZ, Prop->GetActorLocation().Z, ImpactPoints.Num()));
+		TestTrue(FString(Name) + TEXT(" resumes physics without an AI impact or a stale grip"), Released(Prop)
+			&& Prop->GetActorLocation().Z < MidZ && !Handle->GetGrabbedComponent() && ImpactPoints.IsEmpty());
+		// 首次接触后立即失去支撑，下一次落地必须能重新吸引怪异。
+		Shelf->Destroy();
+		Step(55);
+		TestTrue(FString(Name) + TEXT(" can be heard falling off the shelf after gentle contact"),
+			!ImpactPoints.IsEmpty() && ImpactPoints[0].Z < 10.);
+		Prop->Destroy();
+		Step(8);
+	}
+
+	// 右手挂载的石头可在蹲姿低头时放到地上，动作开始后允许抬头。
+	Stone = PickUp(TEXT("Stone"));
+	if (!Stone) return false;
+	Player->SetAbilityInput(Input::Crouch, true);
+	PC->SetControlRotation(FRotator(-65,0,0));
+	Step(32);
+	ImpactPoints.Reset();
+	const double CrouchZ = Stone->GetActorLocation().Z;
+	Tap(Input::Interact);
+	PC->SetControlRotation(FRotator::ZeroRotator);
+	Step(6);
+	TestTrue(TEXT("Crouching and looking down reaches the floor"), Carry->GetHeldItem() == Stone
+		&& Stone->GetActorLocation().Z < CrouchZ - 2.);
+	Step(40);
+	AddInfo(FString::Printf(TEXT("Crouch place: start %.1f, rest %.1f, events %d"), CrouchZ, Stone->GetActorLocation().Z, ImpactPoints.Num()));
+	TestTrue(TEXT("Quiet ground placement settles without attracting the listener"),
+		!Carry->GetHeldItem() && Stone->GetActorLocation().Z < 10. && ImpactPoints.IsEmpty());
+	Stone->Destroy();
+	Player->SetAbilityInput(Input::Crouch, false);
+	Step(32);
+
+	// 实际蹲伏搬运时，物理手柄可能已经把椅腿或镜框压在地面。
+	for (const TCHAR* Name : {TEXT("Chair"), TEXT("Mirror")})
+	{
+		auto* Prop = PickUp(Name);
+		if (!Prop) return false;
+		Player->SetAbilityInput(Input::Crouch, true);
+		PC->SetControlRotation(FRotator(-60,0,0));
+		// 镜框比椅腿短，沿用滚轮将镜子往前下方送到轻放高度。
+		if (FCString::Strcmp(Name, TEXT("Mirror")) == 0) Carry->AdjustDistance(4.f);
+		Step(48);
+		ImpactPoints.Reset();
+		const FVector Initial = Prop->GetActorLocation();
+		Tap(Input::Interact);
+		Step(5);
+		TestTrue(FString(Name) + TEXT(" supports crouched placement on a flat floor"), Carry->GetHeldItem() == Prop);
+		Step(15);
+		AddInfo(FString::Printf(TEXT("Crouch %s: start %s, end %s, events %d"), Name, *Initial.ToString(),
+			*Prop->GetActorLocation().ToString(), ImpactPoints.Num()));
+		TestTrue(FString(Name) + TEXT(" ground placement completes quietly"),
+			!Carry->GetHeldItem() && !ASC->HasMatchingGameplayTag(State::HoldingHeavy) && ImpactPoints.IsEmpty());
+		Prop->Destroy();
+		Player->SetAbilityInput(Input::Crouch, false);
+		PC->SetControlRotation(FRotator::ZeroRotator);
+		Step(32);
+	}
+
+	// 出现轻放提示时仍能直接投掷，侧向移动的手腕不能给投掷附加速度。
+	Stone = PickUp(TEXT("Stone"));
+	if (!Stone) return false;
+	for (int32 Frame = 0; Frame < 12; ++Frame)
+	{
+		Player->AddMovementInput(FVector::RightVector);
+		Step(1);
+	}
+	auto* ThrowShelf = ShelfBelow(Stone, 8.);
+	Step(1);
+	Tap(Input::Throw);
+	// Chaos 在下一次物理步才消耗投掷冲量。
+	Step(1);
+	const FVector Launch = Stone->Mesh->GetPhysicsLinearVelocity();
+	AddInfo(FString::Printf(TEXT("Release from a moving hand: %s, mass %.3f, impulse %.1f"), *Launch.ToString(), Stone->Mesh->GetMass(), Stone->Definition->ThrowImpulse));
+	TestTrue(TEXT("Throwing instead of placing keeps the configured impulse and direction"),
+		Released(Stone) && FMath::Abs(Launch.Y) < 1. && FMath::Abs(Launch.Z - World->GetGravityZ() / 60.) < 1.
+		&& FMath::IsNearlyEqual(Launch.X * Stone->Mesh->GetMass(), double(Stone->Definition->ThrowImpulse), .01 * Stone->Definition->ThrowImpulse));
+	ThrowShelf->Destroy();
+	Stone->Destroy();
+	Player->GetCharacterMovement()->StopMovementImmediately();
+	Player->SetActorLocation(FVector(0,0,92), false, nullptr, ETeleportType::TeleportPhysics);
+	Step(15);
+
+	// 已选落点在下放期间消失时，让物体自然掉落，不能悬浮或继续静音。
+	Stone = PickUp(TEXT("Stone"));
+	if (!Stone) return false;
+	auto* LostShelf = ShelfBelow(Stone, 7.);
+	ImpactPoints.Reset();
+	Tap(Input::Interact);
+	Step(5);
+	TestTrue(TEXT("The stone starts a controlled placement"), Carry->GetHeldItem() == Stone);
+	LostShelf->Destroy();
+	Step(2);
+	TestTrue(TEXT("Losing support restores ordinary physics"), Released(Stone));
+	Step(55);
+	TestTrue(TEXT("The subsequent fall to the floor is audible"), !ImpactPoints.IsEmpty() && ImpactPoints[0].Z < 10.);
+	Stone->Destroy();
+	Step(10);
+
 	// 站立看向远处地面小物件，稍偏离中心也应可以拾取，超距时仍不可用。
 	auto* StoneClass = LoadClass<AUWPhysicsInteractable>(nullptr,
 		TEXT("/Game/TheUnwrittenRules/Gameplay/Interaction/Blueprints/BP_Stone.BP_Stone_C"));
@@ -560,8 +721,8 @@ bool FUWInteractionTest::RunTest(const FString& Parameters)
 	AddInfo(FString::Printf(TEXT("Stone at rest: sim=%d awake=%d speed=%.3f spin=%.3f Pawn=%d"),
 		Stone->Mesh->IsSimulatingPhysics(), Stone->Mesh->IsAnyRigidBodyAwake(), Stone->Mesh->GetPhysicsLinearVelocity().Size(),
 		Stone->Mesh->GetPhysicsAngularVelocityInDegrees().Size(), int32(Stone->Mesh->GetCollisionResponseToChannel(ECC_Pawn))));
-	TestTrue(TEXT("Settled stone keeps only query collision and ignores pawns"),
-		!Stone->Mesh->IsSimulatingPhysics() && Stone->Mesh->GetCollisionEnabled() == ECollisionEnabled::QueryOnly
+	TestTrue(TEXT("Settled stone stays solid and ignores pawns"),
+		!Stone->Mesh->IsSimulatingPhysics() && Stone->Mesh->GetCollisionEnabled() == ECollisionEnabled::QueryAndPhysics
 		&& Stone->Mesh->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Ignore);
 	const FVector Home = Player->GetActorLocation();
 	Player->SetActorLocation(FVector(Rest.X - 100., Rest.Y, Home.Z),false,nullptr,ETeleportType::TeleportPhysics);
@@ -649,7 +810,7 @@ bool FUWInteractionTest::RunTest(const FString& Parameters)
 		// 固定后仍要阻挡行走，并允许再次交互。
 		auto IsFixed = [Prop]()
 		{
-			return !Prop->Mesh->IsSimulatingPhysics() && Prop->Mesh->GetCollisionEnabled() == ECollisionEnabled::QueryOnly
+			return !Prop->Mesh->IsSimulatingPhysics() && Prop->Mesh->GetCollisionEnabled() == ECollisionEnabled::QueryAndPhysics
 				&& Prop->Mesh->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Block
 				&& Prop->Mesh->GetCollisionResponseToChannel(ECC_Visibility) == ECR_Block;
 		};

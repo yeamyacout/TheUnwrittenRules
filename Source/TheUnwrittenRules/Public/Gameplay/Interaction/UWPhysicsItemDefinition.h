@@ -27,7 +27,33 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="物品", meta=(DisplayName="质量", ClampMin="0.01", Units="kg"))
 	float MassKg = 1.f;
 
-	/** 静止时只保留查询碰撞，重新拿起时恢复物理模拟。 */
+	/** 只允许门驱动落稳的物品，手持和抛掷仍走原来的交互流程。 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="推动", meta=(DisplayName="允许被推动"))
+	bool bPushable = false;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="推动", meta=(DisplayName="推动阻力", EditCondition="bPushable", ClampMin="0.1"))
+	float PushResistance = 10.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="推动", meta=(DisplayName="推动速度上限", EditCondition="bPushable", ClampMin="1", Units="cm/s"))
+	float MaxPushSpeed = 150.f;
+
+	/** 薄面物品达到该推速时接触点升高，由刚体决定是否倾倒。0 表示保持普通受力位置。 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="推动", meta=(DisplayName="高位施力速度", EditCondition="bPushable", ClampMin="0", Units="cm/s"))
+	float TipSpeed = 0.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="推动", meta=(DisplayName="摩擦音效", EditCondition="bPushable"))
+	TObjectPtr<USoundBase> ScrapeSound;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="推动", meta=(DisplayName="摩擦音量", EditCondition="bPushable", ClampMin="0"))
+	float ScrapeVolume = 1.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="推动", meta=(DisplayName="摩擦响度（AI）", EditCondition="bPushable", ClampMin="0"))
+	float ScrapeLoudness = .65f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="推动", meta=(DisplayName="摩擦传播半径", EditCondition="bPushable", ClampMin="0", Units="cm"))
+	float ScrapeRange = 1800.f;
+
+	/** 落稳后停止模拟，保留实体碰撞，可以承托其他物品。 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="物品", meta=(DisplayName="落稳后固定"))
 	bool bLockWhenSettled = false;
 
@@ -73,6 +99,15 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="投掷", meta=(DisplayName="投掷冲量", ClampMin="0", EditCondition="bCanThrow"))
 	float ThrowImpulse = 850.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="放下", meta=(DisplayName="轻放高度", ClampMin="0", Units="cm"))
+	float QuietDropHeight = 15.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="放下", meta=(DisplayName="最大音量落差", ClampMin="1", Units="cm"))
+	float FullNoiseDropHeight = 100.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="放下", meta=(DisplayName="轻放时长", ClampMin="0.05", Units="s"))
+	float PlacementDuration = .2f;
 
 	/** 仅限制松手后与角色、活动刚体或移动障碍碰撞的反弹，正常投掷和落地沿用物理材质。 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="受撞限制", meta=(DisplayName="受撞后水平速度上限", ClampMin="0", Units="cm/s"))

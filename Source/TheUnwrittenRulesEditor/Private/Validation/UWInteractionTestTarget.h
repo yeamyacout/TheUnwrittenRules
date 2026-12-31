@@ -27,9 +27,12 @@ public:
 		FUWInteractionOption Option;
 		Option.Prompt = FText::FromString(TEXT("检查"));
 		Option.HoldSeconds = Duration;
+		if (bOfferSecondary) Option.SecondaryPrompt = FText::FromString(TEXT("查看背面"));
 		return Option;
 	}
 
+	// 验证非门物体也能独立响应次要交互。
+	virtual bool SecondaryInteraction_Implementation(APawn* User) override { ++SecondaryCount; return true; }
 	// 记录收到的有效请求。
 	virtual bool BeginInteraction_Implementation(APawn* User) override { ++Starts; return true; }
 	// 记录实际长按进度。
@@ -41,6 +44,8 @@ public:
 
 	float Duration = 0.f;
 	float Progress = 0.f;
+	bool bOfferSecondary = false;
+	int32 SecondaryCount = 0;
 	int32 Starts = 0;
 	int32 Completed = 0;
 	int32 Cancelled = 0;

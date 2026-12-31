@@ -36,6 +36,17 @@ namespace UWGameplayTags
 	namespace Noise::Interaction
 	{
 		UE_DEFINE_GAMEPLAY_TAG(Impact, "Noise.Interaction.Impact");
+		UE_DEFINE_GAMEPLAY_TAG(Scrape, "Noise.Interaction.Scrape");
+	}
+
+	namespace Noise::Door
+	{
+		UE_DEFINE_GAMEPLAY_TAG(Root, "Noise.Door");
+		UE_DEFINE_GAMEPLAY_TAG(Move, "Noise.Door.Move");
+		UE_DEFINE_GAMEPLAY_TAG(Knock, "Noise.Door.Knock");
+		UE_DEFINE_GAMEPLAY_TAG(Impact, "Noise.Door.Impact");
+		UE_DEFINE_GAMEPLAY_TAG(Locked, "Noise.Door.Locked");
+		UE_DEFINE_GAMEPLAY_TAG(Bolt, "Noise.Door.Bolt");
 	}
 
 	namespace Noise::Anomaly

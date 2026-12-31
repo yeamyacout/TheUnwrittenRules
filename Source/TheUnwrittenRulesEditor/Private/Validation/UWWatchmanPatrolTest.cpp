@@ -1,6 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "AI/NavigationSystemBase.h"
+#include "UWWatchmanNavigation.h"
 #include "Anomalies/Base/UWAnomalyCharacter.h"
 #include "Anomalies/Components/UWAnomalyComponent.h"
 #include "Anomalies/Watchman/AI/UWWatchmanAIController.h"
@@ -14,12 +14,12 @@
 #include "BehaviorTree/BlackboardComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/SplineComponent.h"
-#include "Engine/Level.h"
 #include "Engine/World.h"
 #include "Framework/UWGameMode.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerStart.h"
 #include "GameFramework/WorldSettings.h"
+#include "Gameplay/Interaction/UWDoor.h"
 #include "Gameplay/Noise/UWNoiseLibrary.h"
 #include "Gameplay/Patrol/UWPatrolRoute.h"
 #include "GameplayTags/UWGameplayTags.h"
@@ -28,64 +28,9 @@
 #include "NavigationData.h"
 #include "NavigationPath.h"
 #include "NavigationSystem.h"
-#include "NavMesh/NavMeshBoundsVolume.h"
 #include "Player/UWInvestigatorCharacter.h"
 #include "Tests/AutomationCommon.h"
 #include "UObject/UnrealType.h"
-
-// 复用带一面墙和可通行街道的导航场地，两个测试各自拥有独立世界。
-static bool BuildWatchmanNavigation(FAutomationTestBase& Checks, UWorld* World)
-{
-	// 临时世界独立构建导航，不依赖关卡内烘焙数据，也不改动项目的导航设置。
-	FNavigationSystem::AddNavigationSystemToWorld(*World, FNavigationSystemRunMode::GameMode, nullptr, false);
-	auto* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World);
-	auto* Bounds = World->SpawnActor<ANavMeshBoundsVolume>();
-	if (!Nav || !Bounds)
-	{
-		Checks.AddError(TEXT("Watchman patrol requires a navigation system and bounds"));
-		return false;
-	}
-	// 仅此单人测试世界使用普通寻路，避免销毁最后一块网格时人群管理器再查找替代网格。
-	const auto* CrowdClass = FindFProperty<FSoftClassProperty>(Nav->GetClass(), TEXT("CrowdManagerClass"));
-	if (!CrowdClass || Nav->IsTemplate() || Nav->GetWorld() != World || Nav->IsWorldInitDone())
-	{
-		Checks.AddError(TEXT("Expected an uninitialized navigation system for this test world"));
-		return false;
-	}
-	CrowdClass->ClearValue_InContainer(Nav);
-
-	// 导航体积读取所有组件的包围盒，无需创建或保存 BSP 笔刷。
-	auto* Area = NewObject<UBoxComponent>(Bounds);
-	Area->SetupAttachment(Bounds->GetRootComponent());
-	Area->SetMobility(EComponentMobility::Static);
-	Area->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	Area->SetCanEverAffectNavigation(false);
-	Area->InitBoxExtent(FVector(1150, 850, 350));
-	Area->RegisterComponent();
-	// 为导航和角色移动提供相同的静态碰撞几何。
-	auto Box = [World](const FVector& Center, const FVector& Extent)
-	{
-		auto* Owner = World->SpawnActor<AActor>();
-		auto* Shape = NewObject<UBoxComponent>(Owner);
-		Owner->SetRootComponent(Shape);
-		Shape->SetMobility(EComponentMobility::Static);
-		Shape->SetCollisionProfileName(TEXT("BlockAll"));
-		Shape->InitBoxExtent(Extent);
-		Shape->SetWorldLocation(Center);
-		Shape->RegisterComponent();
-	};
-	Box(FVector(0, 0, -40), FVector(1200, 900, 40));
-	Box(FVector(0, 0, 130), FVector(50, 165, 130));
-	auto* Data = Nav->CreateNavigationDataInstanceInLevel(Nav->GetDefaultSupportedAgentConfig(), World->PersistentLevel);
-	if (!Checks.TestNotNull(TEXT("Temporary navigation data"), Data))
-	{
-		return false;
-	}
-	Data->MarkRequiresInitialRebuild();
-	FNavigationSystem::AddNavigationSystemToWorld(*World, FNavigationSystemRunMode::GameMode);
-	Data->EnsureBuildCompletion();
-	return true;
-}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FUWWatchmanPatrolTest, "TheUnwrittenRules.Anomalies.Watchman.Patrol",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -437,6 +382,33 @@ bool FUWWatchmanInvestigationTest::RunTest(const FString& Parameters)
 	const FVector East(620, -460, 4);
 	TestTrue(TEXT("Normal listening ignores an unmarked nearby investigator"),
 		!Target() && FVector::Dist2D(Body->GetActorLocation(), Player->GetActorLocation()) < 200.);
+	// 用真实听觉广播验证来源是推门者，调查点仍在家具处。
+	auto Scrape = [](APawn* Pusher, const FVector& Point)
+	{
+		UUWNoiseLibrary::ReportGameplayNoise(Pusher, Point, UWGameplayTags::Noise::Interaction::Scrape, .6f, 1800.f);
+	};
+	auto* DoorClass = LoadClass<AUWDoor>(nullptr,
+		TEXT("/Game/TheUnwrittenRules/Gameplay/Interaction/Blueprints/BP_Door.BP_Door_C"));
+	if (!TestNotNull(TEXT("Door for scrape occlusion"), DoorClass)) return false;
+	auto* Gate = World->SpawnActor<AUWDoor>(DoorClass, FVector(0, -525, 0), FRotator(0, 90, 0));
+	auto* Pusher = World->SpawnActor<AUWAnomalyCharacter>(WatchmanClass, FVector(280, -460, 115), FRotator::ZeroRotator);
+	auto* PusherRule = UUWWatchmanComponent::FindWatchman(Pusher);
+	if (!TestNotNull(TEXT("Closed door"), Gate) || !TestNotNull(TEXT("Pushing Watchman"), PusherRule)) return false;
+	Tick(8);
+	const FVector Furniture(140, -460, 4);
+	Scrape(Pusher, Furniture);
+	Tick(8);
+	TestTrue(TEXT("The closed doorway attenuates a scrape below the investigation threshold"),
+		!Target() && (Rule->State == EState::Listen || Rule->State == EState::Patrol));
+	Gate->Destroy();
+	Scrape(Pusher, Furniture);
+	Tick(8);
+	TestTrue(TEXT("Another Watchman investigates the furniture without blaming the pusher"),
+		Rule->State == EState::Investigate && !Target() && Board->GetValueAsVector(TEXT("LastHeardLocation")).Equals(Furniture, 1.));
+	TestTrue(TEXT("The pushing Watchman ignores its own scrape"),
+		Pusher->AnomalyComponent->IsAnomalyReady() && (PusherRule->State == EState::Listen || PusherRule->State == EState::Patrol));
+	Pusher->Destroy();
+
 	// 第一声尚在寻路时，第二声应将调查位置更新到最新落点。
 	Impact(Prop, FVector(-620, 300, 4));
 	Tick(10);
@@ -485,6 +457,11 @@ bool FUWWatchmanInvestigationTest::RunTest(const FString& Parameters)
 	Tick(10);
 	TestTrue(TEXT("An impact reported by a warned investigator does not escalate the warning"),
 		Rule->State == EState::Investigate && !Target() && Board->GetValueAsVector(TEXT("LastHeardLocation")).Equals(Other, 1.));
+	const FVector ScrapePoint(510, 440, 4);
+	Scrape(Player, ScrapePoint);
+	Tick(10);
+	TestTrue(TEXT("Furniture scraping redirects the search without escalating a player's warning"),
+		Rule->State == EState::Investigate && !Target() && Board->GetValueAsVector(TEXT("LastHeardLocation")).Equals(ScrapePoint, 1.));
 	Violate();
 	Tick(10);
 	TestTrue(TEXT("The next genuine violation still uses the prior warning"), Rule->State == EState::Hunt && Target() == Player);

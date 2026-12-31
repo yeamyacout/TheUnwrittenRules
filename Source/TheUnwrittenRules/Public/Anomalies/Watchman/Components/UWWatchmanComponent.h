@@ -67,7 +67,7 @@ public:
 	UFUNCTION(BlueprintPure, Category="Watchman")
 	static UUWWatchmanComponent* FindWatchman(const APawn* Pawn);
 
-	// 清理过期的听觉记忆，更新目标、攻击条件和黑板。
+	// 由行为树服务周期更新目标和当前移动路径上的门。
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Watchman")
 	void Refresh();
 
@@ -117,6 +117,9 @@ private:
 	UFUNCTION()
 	void OnBodyHit(UPrimitiveComponent* HitComponent, AActor* Other, UPrimitiveComponent* OtherComponent,
 		FVector NormalImpulse, const FHitResult& Hit);
+	// 供就绪委托、静听计时器和即时事件单独更新目标。
+	UFUNCTION()
+	void RefreshMemory();
 	// 更新记忆和黑板，复用本次碰撞回调刚验证的目标。
 	void RefreshTargets(AActor* ValidatedContact);
 	// 本次接触对象或仍有追猎标记的对象才可参与挥棍裁决。
@@ -159,6 +162,8 @@ private:
 	FTimerHandle RevivalTimer;
 	double DeathTime = 0;
 	FVector BatonRest = FVector::ZeroVector;
+	double NextPatrolRefresh = 0.;
+	float PatrolInterval = 0.f;
 	bool bActing = false;
 	int32 Cursor = 0;
 };

@@ -16,7 +16,8 @@ public class TheUnwrittenRules : ModuleRules
 
 		PrivateDependencyModuleNames.AddRange(new[]
 		{
-			"AnimGraphRuntime", "BlendStack", "AnimationWarpingRuntime", "MotionWarping", "NavigationSystem"
+			"AnimGraphRuntime", "BlendStack", "AnimationWarpingRuntime", "MotionWarping", "NavigationSystem",
+			"SignificanceManager", "AnimationBudgetAllocator"
 		});
 		// Pose Search derived-data readiness is only queried in editor builds.
 		if (Target.bBuildEditor)

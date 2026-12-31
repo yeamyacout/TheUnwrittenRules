@@ -41,14 +41,20 @@ public:
 
 	// 读取本次操作的锁定目标。
 	UFUNCTION(BlueprintPure, Category="Interaction")
-	AActor* GetInteractionTarget() const { return ActiveTarget.Get(); }
+	AActor* GetInteractionTarget() const;
 
 	// 按下交互键时重新检测并执行目标的开始事件。
 	bool StartInteraction();
+	// 松键时按目标类型选择完成、停止或继续持有。
+	void ReleaseInteractionInput();
+	// 对当前目标执行一次可用的次要交互。
+	bool SecondaryInteraction();
 	// 由交互能力统一完成或取消当前操作。
 	void FinishInteraction(bool bCancelled);
 	// 由物品请求抓住当前目标。
 	bool StartCarry(AUWPhysicsInteractable* Item);
+	// 再次按下交互键，按支撑面距离选择轻放或直接松手。
+	void DropHeldItem();
 	// 提交本次投掷，释放时施加冲量。
 	bool ThrowHeldItem();
 	// 将滚轮输入限制在当前持物距离的可调整范围内。
@@ -70,18 +76,29 @@ protected:
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* TickFunction) override;
 
 private:
+	// 检查发起交互和维持操作所需的角色状态。
+	bool CanInteract() const;
 	// 先精确命中，失败后在小范围内选择靠近准心且无遮挡的目标。
-	AActor* FindTarget(FUWInteractionOption& Option) const;
+	UObject* FindTarget(FUWInteractionOption& Option, FVector* OutPoint = nullptr) const;
+	// 持续操作的目标允许离开准心，但玩家不能远离初始接触点或隔墙操作。
+	bool CanReachAnchor() const;
 	// 只在操作状态变化时刷新本地提示。
-	void ShowPrompt(const FText& Text, bool bHold = false, bool bThrow = false);
+	void ShowPrompt(const FText& Text, EUWInteractionHint Hint = EUWInteractionHint::Tap,
+		const FText& Secondary = FText::GetEmpty());
 	// 根据视角、持物距离和滚轮偏移计算目标姿态。
 	FTransform CarryGoal(const UUWPhysicsItemDefinition& Config) const;
 	// 把物品的右手握点对齐第一人称手腕。
 	bool AttachToHand(AUWPhysicsInteractable& Item);
-	// 解除挂载，在墙体靠近玩家的一侧恢复物理模拟。
-	void DetachFromHand(AUWPhysicsInteractable& Item);
+	// 解除手柄或右手挂载，让普通松手和投掷从墙体靠近玩家的一侧开始。
+	void ReleaseGrip(AUWPhysicsInteractable* Item);
 	// 确认挂载有效，或更新手柄并检查物品是否被挡住。
 	bool UpdateCarry();
+	// 按实际碰撞形状向下检测可供轻放的支撑面。
+	bool FindPlacement(double& OutZ) const;
+	// 根据当前落差显示放下或轻放，保留原有投掷提示。
+	void ShowCarryPrompt();
+	// 沿竖直方向平滑下放，支撑失效时恢复正常掉落。
+	void UpdatePlacement();
 	// 解除物理约束、移速效果和持有标签。
 	void ReleaseItem(bool bCancelled);
 
@@ -94,17 +111,22 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UPhysicsHandleComponent> Handle;
 
-	TWeakObjectPtr<AActor> ActiveTarget;
+	TWeakObjectPtr<UObject> ActiveTarget;
 	TWeakObjectPtr<AUWPhysicsInteractable> Held;
 	FActiveGameplayEffectHandle SpeedEffect;
 	FText LastPrompt;
+	FText LastSecondary;
 	float Duration = 0.f;
 	float Elapsed = 0.f;
 	float DistanceOffset = 0.f;
+	float NextPlacementPreview = 0.f;
+	TOptional<double> PlacementStartZ;
+	double PlacementEndZ = 0.;
 	EFirstPersonPrimitiveType OriginalViewType{};
 	bool bHandAttached = false;
 	bool bHeavy = false;
 	bool bThrowPending = false;
-	bool bLastHold = false;
-	bool bLastThrow = false;
+	bool bTapOrHold = false;
+	FVector InteractionAnchor = FVector::ZeroVector;
+	EUWInteractionHint LastHint = EUWInteractionHint::Tap;
 };

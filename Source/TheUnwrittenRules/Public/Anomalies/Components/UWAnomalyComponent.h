@@ -53,8 +53,28 @@ public:
 	UFUNCTION(BlueprintPure, Category="Anomaly")
 	float GetAnomalyLevel() const;
 
+	// 为攻击、警告和追猎等关键动作立即保留全速更新。
+	void SetCriticalActivity(bool bActive);
+	// 返回当前移动怪异的实际重要性，关键活动覆盖距离分档。
+	float GetActivitySignificance() const { return bCriticalActivity ? 1.f : DistanceSignificance; }
+	// 在初始化时将关键脚步通知的可听半径纳入全速范围。
+	void ProtectAnimationRange(float Radius) { FullRateRadius = FMath::Max(FullRateRadius, Radius); }
+
 private:
 	friend struct FUWAnomalyConflictResolver;
+	friend class UUWAnomalySignificance;
+
+	// 在移动型怪异初始化后注册距离评分，固定怪异仍由碰撞事件唤醒。
+	void RegisterSignificance(const UUWAnomalyDefinition& Definition);
+	// 死亡或卸载时解除引擎对实例的引用。
+	void UnregisterSignificance();
+
+	FVector SampleLocation = FVector::ZeroVector;
+	float FullRateRadius = 0.f;
+	float MediumRateRadius = 0.f;
+	float DistanceSignificance = 1.f;
+	bool bRecentlyVisible = false;
+	bool bCriticalActivity = false;
 
 	// 仅允许裁决器确认死亡，停止行为、能力和碰撞并广播一次。
 	bool Die(AActor* Killer);

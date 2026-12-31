@@ -31,14 +31,14 @@ void UUWGA_Interact::ActivateAbility(FGameplayAbilitySpecHandle Handle, const FG
 void UUWGA_Interact::InputPressed(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
 	FGameplayAbilityActivationInfo ActivationInfo)
 {
-	if (GetInvestigator()->InteractionComponent->GetHeldItem()) StopInteraction(false);
+	GetInvestigator()->InteractionComponent->DropHeldItem();
 }
 
-// 松开交互键只取消未完成的长按操作。
+// 将松键交给交互组件，按本次操作方式决定是否完成。
 void UUWGA_Interact::InputReleased(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
 	FGameplayAbilityActivationInfo ActivationInfo)
 {
-	if (!GetInvestigator()->InteractionComponent->GetHeldItem()) StopInteraction(true);
+	GetInvestigator()->InteractionComponent->ReleaseInteractionInput();
 }
 
 // 根据操作结果选择正常结束或取消。

@@ -58,8 +58,22 @@ void UUWInteractionComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
-// 目标必须真实可见，辅助检测也不能穿过门或墙。
-AActor* UUWInteractionComponent::FindTarget(FUWInteractionOption& Option) const
+// 拒绝失控、死亡、翻越和未就绪的请求。
+bool UUWInteractionComponent::CanInteract() const
+{
+	return Handle && Player->HasAuthority() && Player->IsLocallyControlled()
+		&& !Player->IsConsumed() && !Player->IsVaulting() && Player->InputEnabled();
+}
+
+// 对外仍返回场景物体，部件交互由所属物体代表。
+AActor* UUWInteractionComponent::GetInteractionTarget() const
+{
+	if (const auto* Part = Cast<UActorComponent>(ActiveTarget.Get())) return Part->GetOwner();
+	return Cast<AActor>(ActiveTarget.Get());
+}
+
+// 优先使用射线命中的可交互部件，只有直接瞄准时才选中部件。
+UObject* UUWInteractionComponent::FindTarget(FUWInteractionOption& Option, FVector* OutPoint) const
 {
 	const FVector Start = Camera->GetComponentLocation();
 	const FVector Direction = Player->GetControlRotation().Vector();
@@ -76,9 +90,11 @@ AActor* UUWInteractionComponent::FindTarget(FUWInteractionOption& Option) const
 	UWorld* World = GetWorld();
 	FHitResult Center;
 	World->LineTraceSingleByChannel(Center, Start, End, ECC_Visibility, Query);
-	AActor* Direct = Center.GetActor();
+	UObject* Direct = Center.GetComponent();
+	if (!Direct || !Direct->Implements<UUWInteractable>()) Direct = Center.GetActor();
 	if (IsValid(Direct) && Direct->Implements<UUWInteractable>() && InReach(Center.ImpactPoint))
 	{
+		if (OutPoint) *OutPoint = Center.ImpactPoint;
 		Option = IUWInteractable::Execute_QueryInteraction(Direct, Player);
 		return Option.Prompt.IsEmpty() ? nullptr : Direct;
 	}
@@ -102,11 +118,13 @@ AActor* UUWInteractionComponent::FindTarget(FUWInteractionOption& Option) const
 		if (Score <= BestScore) continue;
 		FHitResult Sight;
 		World->LineTraceSingleByChannel(Sight, Start, Aim + Offset, ECC_Visibility, Query);
-		if (Sight.GetActor() != Actor || !InReach(Sight.ImpactPoint)) continue;
+		if (Sight.GetActor() != Actor || !InReach(Sight.ImpactPoint)
+			|| (Sight.GetComponent() && Sight.GetComponent()->Implements<UUWInteractable>())) continue;
 		const auto Candidate = IUWInteractable::Execute_QueryInteraction(Actor, Player);
 		if (!Candidate.Prompt.IsEmpty())
 		{
 			Option = Candidate;
+			if (OutPoint) *OutPoint = Sight.ImpactPoint;
 			Best = Actor;
 			BestScore = Score;
 		}
@@ -115,26 +133,27 @@ AActor* UUWInteractionComponent::FindTarget(FUWInteractionOption& Option) const
 }
 
 // 目标不变时避免每帧重建文本和查询按键。
-void UUWInteractionComponent::ShowPrompt(const FText& Text, bool bHold, bool bThrow)
+void UUWInteractionComponent::ShowPrompt(const FText& Text, EUWInteractionHint Hint, const FText& Secondary)
 {
-	if (bLastThrow == bThrow && bLastHold == bHold && LastPrompt.EqualTo(Text)) return;
+	if (LastHint == Hint && LastPrompt.EqualTo(Text) && LastSecondary.EqualTo(Secondary)) return;
 	LastPrompt = Text;
-	bLastHold = bHold;
-	bLastThrow = bThrow;
+	LastSecondary = Secondary;
+	LastHint = Hint;
 	if (auto* PC = Cast<AUWPlayerController>(Player->GetController()))
 	{
-		PC->ShowInteractionPrompt(Text, bHold, bThrow);
+		PC->ShowInteractionPrompt(Text, Hint, Secondary);
 	}
 }
 
 // 按下时重新判定准心，拒绝上一轮检测留下的失效目标。
 bool UUWInteractionComponent::StartInteraction()
 {
-	if (!Handle || !Player->HasAuthority() || Player->IsConsumed() || Player->IsVaulting() || !Player->InputEnabled()) return false;
+	if (!CanInteract()) return false;
 	FUWInteractionOption Option;
-	AActor* Target = FindTarget(Option);
+	UObject* Target = FindTarget(Option, &InteractionAnchor);
 	if (!IsValid(Target)) return false;
 	ActiveTarget = Target;
+	bTapOrHold = Option.bTapOrHold;
 	Duration = Option.HoldSeconds;
 	Elapsed = 0.f;
 	if (!IUWInteractable::Execute_BeginInteraction(Target, Player) || !ActiveTarget.IsValid())
@@ -148,6 +167,35 @@ bool UUWInteractionComponent::StartInteraction()
 		OnStopRequested.ExecuteIfBound(false);
 	}
 	return true;
+}
+
+// 持续操作追踪首次触碰的位置，不因门板自身旋转而中断。
+bool UUWInteractionComponent::CanReachAnchor() const
+{
+	if (!ActiveTarget.IsValid()) return false;
+	const FVector Eye = Camera->GetComponentLocation();
+	const FVector Low(Eye.X, Eye.Y, FMath::Min(Eye.Z, Player->GetNavAgentLocation().Z));
+	if (FMath::PointDistToSegmentSquared(InteractionAnchor, Low, Eye) > FMath::Square(Reach)) return false;
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(InteractionAnchor), false, Player);
+	Query.AddIgnoredActor(GetInteractionTarget());
+	return !GetWorld()->LineTraceTestByChannel(Eye, InteractionAnchor, ECC_Visibility, Query);
+}
+
+// 持物保持抓取，普通长按提前松手取消，轻按和持续操作正常结束。
+void UUWInteractionComponent::ReleaseInteractionInput()
+{
+	if (Held.IsValid()) return;
+	OnStopRequested.ExecuteIfBound(!bTapOrHold || !CanInteract() || !CanReachAnchor());
+}
+
+// 次要操作与主交互共用目标检测，按键当帧重新检查距离、遮挡和操作资格。
+bool UUWInteractionComponent::SecondaryInteraction()
+{
+	if (!CanInteract() || OnStopRequested.IsBound()) return false;
+	FUWInteractionOption Option;
+	UObject* Target = FindTarget(Option);
+	return IsValid(Target) && !Option.SecondaryPrompt.IsEmpty()
+		&& IUWInteractable::Execute_SecondaryInteraction(Target, Player);
 }
 
 // 挂载时让右手驱动物品，暂停物理模拟和碰撞，避免与动画争夺位置。
@@ -166,29 +214,38 @@ bool UUWInteractionComponent::AttachToHand(AUWPhysicsInteractable& Item)
 	}
 	OriginalViewType = Mesh->FirstPersonPrimitiveType;
 	Mesh->SetFirstPersonPrimitiveType(EFirstPersonPrimitiveType::FirstPerson);
+	// 保留简单碰撞几何供主动扫描，手持时仍不参与外部查询或模拟。
+	Mesh->bAlwaysCreatePhysicsState = true;
 	Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	const FQuat Rotation = Item.Definition->HandRotation.Quaternion();
 	Mesh->SetRelativeLocationAndRotation(Rotation.RotateVector(-Item.Definition->RightGrip), Rotation);
 	return true;
 }
 
-// 从眼睛向手部检查释放空间，避免手穿过薄墙时把物品投到墙后。
-void UUWInteractionComponent::DetachFromHand(AUWPhysicsInteractable& Item)
+// 轻放在下移前解除抓取，普通松手和投掷额外检查手部与眼睛之间的薄墙。
+void UUWInteractionComponent::ReleaseGrip(AUWPhysicsInteractable* Item)
 {
-	auto* Mesh = Item.Mesh.Get();
+	if (!bHandAttached)
+	{
+		Handle->ReleaseComponent();
+		Handle->SetComponentTickEnabled(false);
+		return;
+	}
+	if (!Item) return;
+	auto* Mesh = Item->Mesh.Get();
 	Mesh->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
 	Mesh->SetFirstPersonPrimitiveType(OriginalViewType);
+	if (PlacementStartZ.IsSet()) return;
+
 	const FVector Eye = Camera->GetComponentLocation();
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(HandRelease), false, Player);
-	Query.AddIgnoredActor(&Item);
+	Query.AddIgnoredActor(Item);
 	FHitResult Hit;
-	if (GetWorld()->SweepSingleByChannel(Hit, Eye, Item.GetActorLocation(), FQuat::Identity,
+	if (GetWorld()->SweepSingleByChannel(Hit, Eye, Item->GetActorLocation(), FQuat::Identity,
 		ECC_Visibility, FCollisionShape::MakeSphere(Mesh->Bounds.SphereRadius), Query))
 	{
 		Mesh->SetWorldLocation(Hit.Location, false, nullptr, ETeleportType::TeleportPhysics);
 	}
-	Mesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
-	Mesh->SetSimulatePhysics(true);
 }
 
 // 按数据资产选择抓取方式，两条路径共用持有标签和移速效果。
@@ -225,8 +282,93 @@ bool UUWInteractionComponent::StartCarry(AUWPhysicsInteractable* Item)
 		Spec.Data->SetSetByCallerMagnitude(UWGameplayTags::Data::Investigator::CarrySpeed, Config->MoveSpeedMultiplier);
 		SpeedEffect = ASC->ApplyGameplayEffectSpecToSelf(*Spec.Data.Get());
 	}
-	ShowPrompt(NSLOCTEXT("UWInteraction", "Drop", "放下"), false, Config->bCanThrow);
+	NextPlacementPreview = .05f;
+	ShowCarryPrompt();
 	return true;
+}
+
+// 碰撞体向下扫到的第一个实心支撑面决定能否轻放，起点略微上移以容纳贴地误差。
+bool UUWInteractionComponent::FindPlacement(double& OutZ) const
+{
+	const auto* Item = Held.Get();
+	if (!Item) return false;
+	auto* Mesh = Item->Mesh.Get();
+	const FVector Origin = Mesh->GetComponentLocation();
+	const FVector Eye = Camera->GetComponentLocation();
+	const bool bReachDown = bHandAttached && Player->bIsCrouched && Player->GetControlRotation().Vector().Z <= -.65;
+	// 蹲下低头时允许从右手向脚边递送，最远不越过脚下的台阶。
+	double Range = Item->Definition->QuietDropHeight;
+	if (PlacementStartZ.IsSet()) Range = FMath::Max(0., Origin.Z - PlacementEndZ) + 2.;
+	else if (bReachDown) Range = FMath::Max(Range, FMath::Min(70., Origin.Z - Player->GetNavAgentLocation().Z + 5.));
+	FComponentQueryParams Query(SCENE_QUERY_STAT(ItemSupport), Player);
+	Query.AddIgnoredActor(Item);
+	Query.bIgnoreTouches = true;
+	TArray<FHitResult> Hits;
+	const FVector Start = Origin + FVector::UpVector * 2.;
+	if (!GetWorld()->ComponentSweepMulti(Hits, Mesh, Start, Origin - FVector::UpVector * (Range + .1),
+		Mesh->GetComponentQuat(), Query)) return false;
+	const FHitResult& Hit = Hits[0];
+	const auto* Support = Hit.GetComponent();
+	if (!Hit.IsValidBlockingHit() || Hit.Distance > Range + 2. || Hit.ImpactNormal.Z < .7 || !Support
+		|| !Support->IsPhysicsCollisionEnabled() || Support->IsSimulatingPhysics()
+		|| !Support->GetComponentVelocity().IsNearlyZero()) return false;
+	if (FVector::DistSquared(Eye, Origin) > FMath::Square(Reach)
+		// 手柄在 UpdateCarry 已经检查过同一条视线，脱离手柄后的下放仍须复查。
+		|| ((bHandAttached || PlacementStartZ.IsSet()) && GetWorld()->LineTraceTestByChannel(Eye, Origin, ECC_Visibility, Query))) return false;
+	// 留少量间隙，最后由真实的刚体接触产生一次轻响。
+	OutZ = Start.Z - Hit.Distance + .5;
+	return true;
+}
+
+// 提示与按键使用同一套检测，抬高手后立即恢复普通放下提示。
+void UUWInteractionComponent::ShowCarryPrompt()
+{
+	static const FText Place = NSLOCTEXT("UWInteraction", "Place", "轻放");
+	static const FText Drop = NSLOCTEXT("UWInteraction", "Drop", "放下");
+	double Z;
+	const auto Hint = Held->Definition->bCanThrow ? EUWInteractionHint::Throw : EUWInteractionHint::Tap;
+	ShowPrompt(FindPlacement(Z) ? Place : Drop, Hint);
+}
+
+// 只有主动放下才会进入短暂的受控下放，期间保留持物能力和移速限制。
+void UUWInteractionComponent::DropHeldItem()
+{
+	auto* Item = Held.Get();
+	if (!Item || PlacementStartZ.IsSet()) return;
+	if (!CanInteract() || !UpdateCarry())
+	{
+		OnStopRequested.ExecuteIfBound(true);
+		return;
+	}
+	if (!FindPlacement(PlacementEndZ))
+	{
+		OnStopRequested.ExecuteIfBound(false);
+		return;
+	}
+
+	auto* Mesh = Item->Mesh.Get();
+	PlacementStartZ = Mesh->GetComponentLocation().Z;
+	Elapsed = 0.f;
+	ReleaseGrip(Item);
+	if (!bHandAttached) Mesh->SetSimulatePhysics(false);
+	Mesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	ShowPrompt(FText::GetEmpty());
+}
+
+// 每帧复查沿途碰撞和落点，目标移开、被挡住或失去控制时立即恢复真实掉落。
+void UUWInteractionComponent::UpdatePlacement()
+{
+	double Z;
+	if (!FindPlacement(Z) || FMath::Abs(Z - PlacementEndZ) > 1.)
+	{
+		OnStopRequested.ExecuteIfBound(true);
+		return;
+	}
+	const float Alpha = FMath::SmoothStep(0.f, Held->Definition->PlacementDuration, Elapsed);
+	FVector Location = Held->GetActorLocation();
+	Location.Z = FMath::Lerp(PlacementStartZ.GetValue(), PlacementEndZ, double(Alpha));
+	Held->SetActorLocation(Location, false, nullptr, ETeleportType::TeleportPhysics);
+	if (Alpha >= 1.f) OnStopRequested.ExecuteIfBound(false);
 }
 
 // 统一解除持物约束，主动投掷才会施加冲量。
@@ -234,25 +376,26 @@ void UUWInteractionComponent::ReleaseItem(bool bCancelled)
 {
 	auto* Item = Held.Get();
 	Held.Reset();
-	if (bHandAttached)
-	{
-		bHandAttached = false;
-		if (Item) DetachFromHand(*Item);
-	}
-	else
-	{
-		Handle->ReleaseComponent();
-		Handle->SetComponentTickEnabled(false);
-	}
+	const bool bPlaced = PlacementStartZ.IsSet();
+	if (!bPlaced) ReleaseGrip(Item);
+	PlacementStartZ.Reset();
 	if (Item)
 	{
-		const bool bThrow = bThrowPending && !bCancelled;
-		Item->ReleasedBy(Player, bThrow);
-		if (bThrow)
+		if (bPlaced || bHandAttached)
+		{
+			Item->Mesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+			Item->Mesh->SetSimulatePhysics(true);
+		}
+		using ERelease = AUWPhysicsInteractable::ERelease;
+		const auto Mode = bCancelled ? ERelease::Free : bThrowPending ? ERelease::Throw
+			: bPlaced ? ERelease::Place : ERelease::Drop;
+		Item->ReleasedBy(Player, Mode);
+		if (Mode == ERelease::Throw)
 		{
 			Item->Mesh->AddImpulse(Player->GetControlRotation().Vector() * Item->Definition->ThrowImpulse);
 		}
 	}
+	bHandAttached = false;
 	bThrowPending = false;
 	auto* ASC = Player->GetAbilitySystemComponent();
 	ASC->RemoveLooseGameplayTag(CarryState::Holding);
@@ -273,8 +416,9 @@ void UUWInteractionComponent::ReleaseItem(bool bCancelled)
 void UUWInteractionComponent::FinishInteraction(bool bCancelled)
 {
 	OnStopRequested.Unbind();
-	AActor* Target = ActiveTarget.Get();
+	UObject* Target = ActiveTarget.Get();
 	ActiveTarget.Reset();
+	bTapOrHold = false;
 	if (!Held.IsExplicitlyNull()) ReleaseItem(bCancelled);
 	SetComponentTickInterval(.05f);
 	ShowPrompt(FText::GetEmpty());
@@ -288,7 +432,8 @@ void UUWInteractionComponent::FinishInteraction(bool bCancelled)
 // 投掷与放下共享结束流程，无法投掷的物品仍然留在手中。
 bool UUWInteractionComponent::ThrowHeldItem()
 {
-	if (!Held.IsValid() || !Held->Definition->bCanThrow || !OnStopRequested.IsBound()) return false;
+	if (PlacementStartZ.IsSet() || !Held.IsValid() || !Held->Definition->bCanThrow
+		|| !OnStopRequested.IsBound()) return false;
 	bThrowPending = true;
 	OnStopRequested.Execute(false);
 	return true;
@@ -323,7 +468,7 @@ FTransform UUWInteractionComponent::CarryGoal(const UUWPhysicsItemDefinition& Co
 // 将滚轮调节后的距离映射到持物动画的收臂和前伸两端。
 UAnimSequence* UUWInteractionComponent::GetHandAnimation(float& OutReach) const
 {
-	if (!bHandAttached || !Held.IsValid()) return nullptr;
+	if (!bHandAttached || PlacementStartZ.IsSet() || !Held.IsValid()) return nullptr;
 	const auto* Config = Held->Definition.Get();
 	const auto& Range = Config->HoldAnimationRange;
 	OutReach = FMath::GetMappedRangeValueClamped(FVector2f(Range.Min, Range.Max), FVector2f(0.f, 1.f),
@@ -366,11 +511,11 @@ bool UUWInteractionComponent::UpdateCarry()
 	return true;
 }
 
-// 持物独立于准心，长按则必须持续对准同一目标。
+// 拿取和开门锁定目标，普通长按仍需持续瞄准。
 void UUWInteractionComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* TickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, TickFunction);
-	if (!Player->IsLocallyControlled() || Player->IsConsumed() || !Player->InputEnabled() || Player->IsVaulting())
+	if (!CanInteract())
 	{
 		OnStopRequested.ExecuteIfBound(true);
 		ShowPrompt(FText::GetEmpty());
@@ -381,7 +526,24 @@ void UUWInteractionComponent::TickComponent(float DeltaTime, ELevelTick TickType
 		Elapsed += DeltaTime;
 		if (!Held.IsExplicitlyNull())
 		{
-			if (!UpdateCarry()) OnStopRequested.ExecuteIfBound(true);
+			if (PlacementStartZ.IsSet()) UpdatePlacement();
+			else if (!UpdateCarry()) OnStopRequested.ExecuteIfBound(true);
+			else if (Elapsed >= NextPlacementPreview)
+			{
+				NextPlacementPreview = Elapsed + .05f;
+				ShowCarryPrompt();
+			}
+			return;
+		}
+		if (bTapOrHold)
+		{
+			if (!CanReachAnchor()) OnStopRequested.ExecuteIfBound(true);
+			else if (Duration > 0.f && Elapsed >= Duration)
+			{
+				// 仅在越过长按阈值时启动一次，之后等待玩家松手。
+				Duration = 0.f;
+				IUWInteractable::Execute_UpdateInteraction(ActiveTarget.Get(), Player, 1.f);
+			}
 			return;
 		}
 		FUWInteractionOption Current;
@@ -397,5 +559,7 @@ void UUWInteractionComponent::TickComponent(float DeltaTime, ELevelTick TickType
 	}
 	FUWInteractionOption Option;
 	FindTarget(Option);
-	ShowPrompt(Option.Prompt, Option.HoldSeconds > 0.f);
+	const auto Hint = !Option.bShowPrimaryKey ? EUWInteractionHint::Status
+		: Option.HoldSeconds > 0.f && !Option.bTapOrHold ? EUWInteractionHint::Hold : EUWInteractionHint::Tap;
+	ShowPrompt(Option.Prompt, Hint, Option.SecondaryPrompt);
 }

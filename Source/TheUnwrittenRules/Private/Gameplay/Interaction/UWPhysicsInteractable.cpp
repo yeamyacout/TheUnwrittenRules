@@ -5,6 +5,7 @@
 #include "Engine/World.h"
 #include "TimerManager.h"
 #include "GameFramework/Pawn.h"
+#include "Gameplay/Interaction/UWDoor.h"
 #include "Gameplay/Interaction/UWPhysicsItemDefinition.h"
 #include "Gameplay/Noise/UWNoiseLibrary.h"
 #include "GameplayTags/UWGameplayTags.h"
@@ -43,6 +44,13 @@ void AUWPhysicsInteractable::BeginPlay()
 	}
 }
 
+// 支撑物单独离场时唤醒其上方物品，整个世界退出时无需再启动物理模拟。
+void AUWPhysicsInteractable::EndPlay(EEndPlayReason::Type Reason)
+{
+	if (Reason == EEndPlayReason::Destroyed || Reason == EEndPlayReason::RemovedFromWorld) ReleaseStack();
+	Super::EndPlay(Reason);
+}
+
 // 固定在地上的物品仍可被准心选中。
 FUWInteractionOption AUWPhysicsInteractable::QueryInteraction_Implementation(APawn* User) const
 {
@@ -62,17 +70,55 @@ bool AUWPhysicsInteractable::BeginInteraction_Implementation(APawn* User)
 	if (!bSettled || Definition->CarryMode == EUWCarryMode::AttachToHand) return Interaction->StartCarry(this);
 
 	Mesh->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
-	Mesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	Mesh->SetSimulatePhysics(true);
 	if (Interaction->StartCarry(this)) return true;
 	Settle();
 	return false;
 }
 
+// 只有低速且已有稳定支撑的普通掉落物可以在完全落稳前交给门。
+AUWPhysicsInteractable::EDoorPushState AUWPhysicsInteractable::GetDoorPushState(const AUWDoor& Door) const
+{
+	using EState = EDoorPushState;
+	if (!Definition || !Definition->bPushable || Definition->MaxPushSpeed <= 0.f || Holder.IsValid())
+		return EState::Blocked;
+	if (bSettled) return EState::Ready;
+	if (!Mesh->IsSimulatingPhysics() || !Definition->bLockWhenSettled) return EState::Blocked;
+	if (PushDoor.IsValid()) return PushDoor.Get() == &Door ? EState::Ready : EState::Blocked;
+	if (PendingRelease == ERelease::Throw || PendingRelease == ERelease::ThrowSpent) return EState::Blocked;
+
+	// 先筛掉快速弹跳与翻滚，避免在空中或抛物线顶点接管。
+	if (Mesh->GetPhysicsLinearVelocity().SizeSquared() > FMath::Square(35.)
+		|| Mesh->GetPhysicsAngularVelocityInDegrees().SizeSquared() > FMath::Square(60.))
+		return EState::Waiting;
+
+	const auto* Ground = FindSupport();
+	return Ground && !Ground->IsSimulatingPhysics() && !Cast<APawn>(Ground->GetOwner())
+		? EState::Ready : EState::Waiting;
+}
+
+// 让物品真正参与刚体接触，离开门扇后由原来的落稳计时器收回模拟。
+void AUWPhysicsInteractable::BeginDoorPush(AUWDoor& Door, APawn* Pusher)
+{
+	if (PushDoor.Get() == &Door)
+	{
+		Releaser = Pusher;
+		return;
+	}
+	bSettled = false;
+	PushDoor = &Door;
+	Mesh->SetCollisionResponseToChannel(ECC_Pawn, OriginalPawnResponse);
+	if (!Mesh->IsSimulatingPhysics()) Mesh->SetSimulatePhysics(true);
+	ReleasedBy(Pusher, ERelease::Pushed);
+	ReleaseStack(&Door, Pusher);
+}
+
 // 两种持有方式都暂停落地检查，并避免物品把调查员顶起来。
 void AUWPhysicsInteractable::GrabbedBy(APawn* User)
 {
+	ReleaseStack(nullptr, User);
 	Holder = User;
+	PushDoor.Reset();
 	Releaser.Reset();
 	GetWorldTimerManager().ClearTimer(ReleaseTimer);
 	bSettled = false;
@@ -81,14 +127,15 @@ void AUWPhysicsInteractable::GrabbedBy(APawn* User)
 }
 
 // 释放时检查是否能恢复碰撞，只有主动投掷能触发特殊命中事件。
-void AUWPhysicsInteractable::ReleasedBy(APawn* User, bool bThrown)
+void AUWPhysicsInteractable::ReleasedBy(APawn* User, ERelease Mode)
 {
 	Holder.Reset();
 	Releaser = User;
-	bThrowImpactPending = bThrown;
+	PendingRelease = Mode;
+	ReleaseZ = Mesh->GetComponentLocation().Z;
 	LastImpact = -1.;
 	// 普通放下时保持忽略角色，主动投掷仍可在脱手后命中角色。
-	if (bThrown || !Definition->bLockWhenSettled) PreviousUser = User;
+	if (Mode == ERelease::Throw || !Definition->bLockWhenSettled) PreviousUser = User;
 	Mesh->WakeAllRigidBodies();
 	WatchMotion();
 	CheckRelease();
@@ -101,16 +148,68 @@ void AUWPhysicsInteractable::WatchMotion()
 	GetWorldTimerManager().SetTimer(ReleaseTimer, this, &ThisClass::CheckRelease, .1f, true);
 }
 
-// 停止模拟后保留交互射线查询，并按物品配置恢复角色阻挡。
+// 推门和堆叠共用只读的支撑检测，上移起点以容纳刚体接触误差。
+UPrimitiveComponent* AUWPhysicsInteractable::FindSupport() const
+{
+	const FVector Center = Mesh->GetComponentLocation();
+	const FVector Margin = FVector::UpVector * 2.;
+	FComponentQueryParams Query(SCENE_QUERY_STAT(ItemSupport), this);
+	Query.bIgnoreTouches = true;
+	TArray<FHitResult> Hits;
+	GetWorld()->ComponentSweepMulti(Hits, Mesh, Center + Margin, Center - Margin, Mesh->GetComponentQuat(), Query);
+	for (const auto& Hit : Hits)
+	{
+		auto* Body = Hit.GetComponent();
+		if (Hit.bBlockingHit && Hit.ImpactNormal.Z >= .7 && Body && Body->IsPhysicsCollisionEnabled()) return Body;
+	}
+	return nullptr;
+}
+
+// 拆开支撑关系后逐层恢复模拟，门推时沿用同一扇门的推动状态。
+void AUWPhysicsInteractable::ReleaseStack(AUWDoor* Door, APawn* Pusher)
+{
+	if (Support.IsValid()) Support->SupportedItems.RemoveSwap(this);
+	Support.Reset();
+	for (const auto& WeakItem : SupportedItems)
+	{
+		auto* Item = WeakItem.Get();
+		if (!Item) continue;
+		Item->Support.Reset();
+		if (Door)
+		{
+			Item->BeginDoorPush(*Door, Pusher);
+			continue;
+		}
+		Item->bSettled = false;
+		Item->Mesh->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+		Item->Mesh->SetSimulatePhysics(true);
+		Item->ReleasedBy(Pusher, ERelease::Free);
+		Item->ReleaseStack(nullptr, Pusher);
+	}
+	SupportedItems.Reset();
+}
+
+// 固定刚体但保留实体碰撞，手持物、轻放检测和飞行物都能碰到它。
 void AUWPhysicsInteractable::Settle()
 {
+	if (!bSettled)
+	{
+		const auto* Ground = FindSupport();
+		auto* Base = Ground ? Cast<AUWPhysicsInteractable>(Ground->GetOwner()) : nullptr;
+		if (Base && Base->Definition && Base->Definition->bLockWhenSettled)
+		{
+			if (!Base->bSettled) return;
+			Support = Base;
+			Base->SupportedItems.AddUnique(this);
+		}
+	}
 	GetWorldTimerManager().ClearTimer(ReleaseTimer);
 	PreviousUser.Reset();
 	Releaser.Reset();
+	PushDoor.Reset();
 	bSettled = true;
 	Mesh->SetSimulatePhysics(false);
 	Mesh->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
-	Mesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	if (Definition->bBlockPawnWhenSettled) RestoreBlocking();
 }
 
@@ -147,7 +246,7 @@ void AUWPhysicsInteractable::CheckRelease()
 		// 连续低速才视为落稳，避免在抛物线顶点或一次弹跳间隙固定。
 		const bool bStill = Mesh->GetPhysicsLinearVelocity().SizeSquared() < FMath::Square(3.)
 			&& Mesh->GetPhysicsAngularVelocityInRadians().SizeSquared() < FMath::Square(.5);
-		StillSamples = bStill ? StillSamples + 1 : 0;
+		StillSamples = bStill ? FMath::Min(StillSamples + 1, 3) : 0;
 		if (bAsleep || StillSamples >= 3) Settle();
 		return;
 	}
@@ -162,7 +261,8 @@ void AUWPhysicsInteractable::CheckRelease()
 void AUWPhysicsInteractable::LimitDeflection()
 {
 	const FVector Velocity = Mesh->GetPhysicsLinearVelocity();
-	FVector Limited = Velocity.GetClampedToMaxSize2D(Definition->MaxDeflectedSpeed);
+	const float MaxSpeed = PendingRelease == ERelease::Pushed ? Definition->MaxPushSpeed : Definition->MaxDeflectedSpeed;
+	FVector Limited = Velocity.GetClampedToMaxSize2D(MaxSpeed);
 	Limited.Z = FMath::Min(Limited.Z, double(Definition->MaxDeflectedRiseSpeed));
 	if (!Limited.Equals(Velocity)) Mesh->SetPhysicsLinearVelocity(Limited);
 
@@ -179,33 +279,52 @@ void AUWPhysicsInteractable::OnImpact(UPrimitiveComponent* HitComponent, AActor*
 {
 	if (!Definition || bSettled || Other == this || Holder.IsValid()) return;
 	const bool bReleased = !Releaser.IsExplicitlyNull();
-	if (bReleased && OtherComponent && (Cast<APawn>(Other)
-		|| OtherComponent->IsSimulatingPhysics(Hit.BoneName) || !OtherComponent->GetComponentVelocity().IsNearlyZero()))
-	{
-		LimitDeflection();
-	}
+	const bool bDeflected = OtherComponent && (Cast<APawn>(Other)
+		|| OtherComponent->IsSimulatingPhysics(Hit.BoneName) || !OtherComponent->GetComponentVelocity().IsNearlyZero());
+	if (bReleased && (bDeflected || PendingRelease == ERelease::Pushed)) LimitDeflection();
+	if (Other && Other == PushDoor.Get()) return;
 	if (Other && Other == Releaser.Get()) return;
+
+	// 用同一刚体从松手到首次着地的实际落差，桌面移走或物品滑落时不会沿用旧的轻放结果。
+	const bool bDrop = bReleased && (PendingRelease == ERelease::Drop || PendingRelease == ERelease::Place);
+	const bool bLanding = bDrop && !bDeflected && Hit.ImpactNormal.Z >= .7;
+	const double Height = bLanding ? ReleaseZ - Mesh->GetComponentLocation().Z : 0.;
+	const bool bQuiet = bLanding && PendingRelease == ERelease::Place && FMath::Abs(Height) <= 2.;
+	if (bLanding || (bDrop && bDeflected)) PendingRelease = ERelease::Free;
+
 	const float Speed = NormalImpulse.Size() / FMath::Max(.01f, Mesh->GetMass());
 	const double Now = GetWorld()->GetTimeSeconds();
 	// 沿用撞击音效的间隔，合并同一次接触产生的连续物理回调。
-	if (Speed < Definition->ImpactThreshold || Now - LastImpact < .12)
+	if ((!bQuiet && Speed < Definition->ImpactThreshold) || Now - LastImpact < .12)
 	{
 		return;
 	}
 	LastImpact = Now;
+	float Scale = 1.f;
+	if (bLanding)
+	{
+		const float Quiet = Definition->QuietDropHeight;
+		const float Full = FMath::Max(Quiet + 1.f, Definition->FullNoiseDropHeight);
+		Scale = FMath::GetMappedRangeValueClamped(FVector2f(Quiet, Full), FVector2f(.2f, 1.f), float(Height));
+	}
 	if (Definition->ImpactSound)
 	{
+		const float Volume = bLanding ? (bQuiet ? .08f : Scale) : FMath::Clamp(Speed / 500.f, .2f, 1.f);
 		UGameplayStatics::PlaySoundAtLocation(this, Definition->ImpactSound, Hit.ImpactPoint,
-			FMath::Clamp(Speed / 500.f, .2f, 1.f), 1.f, 0.f, Definition->Attenuation);
+			Volume * UUWNoiseLibrary::ListenerTransmission(this, Hit.ImpactPoint),
+			1.f, 0.f, Definition->Attenuation);
 	}
-	if (bReleased && HasAuthority())
+	if (bReleased && !bQuiet && HasAuthority())
 	{
-		// 物品始终是声源，保持释放记录直到落稳或再次拿起。
-		UUWNoiseLibrary::ReportGameplayNoise(this, Hit.ImpactPoint, UWGameplayTags::Noise::Interaction::Impact,
-			Definition->NoiseLoudness, Definition->NoiseRange);
-		if (bThrowImpactPending)
+		// 推落和倾倒沿用推门者身份过滤自身听觉，投掷与放下仍以物品为声源。
+		AActor* Source = this;
+		if (PendingRelease == ERelease::Pushed && Releaser.IsValid()) Source = Releaser.Get();
+		UUWNoiseLibrary::ReportGameplayNoise(Source, Hit.ImpactPoint, UWGameplayTags::Noise::Interaction::Impact,
+			Definition->NoiseLoudness, Definition->NoiseRange * Scale);
+		if (PendingRelease == ERelease::Throw)
 		{
-			bThrowImpactPending = false;
+			// 命中事件只发一次，后续弹跳仍属于本次投掷，直至物品落稳。
+			PendingRelease = ERelease::ThrowSpent;
 			if (APawn* Thrower = Releaser.Get()) OnThrownImpact(Thrower, Other, Hit);
 		}
 	}
