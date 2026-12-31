@@ -38,7 +38,7 @@
 | `Data/DA_Watchman` | 等级、反杀、初始能力和效果、行为树、听力、警戒、巡逻速度、攻击、回声、复活、动画和音效。两张 GA 由树启动，关闭出生激活 |
 | `AI/AIC_Watchman` | 继承原生听觉控制器。只注册听觉，感知上限来自定义 |
 | `AI/BT_Watchman` 和 `AI/BB_Watchman` | 观察 State、Target、LastHeardLocation、PatrolLocation、Acting、NeedsWarning、CanExecute。移动任务只读取位置 |
-| `AI/Services/BTS_WatchmanRefresh` | 挂在 `BT_Watchman` 最上层的选择器上。选中服务可调 `Interval`（0.1 秒）和 `Random Deviation`（0 秒）。暂停行为树时停止周期刷新，收到有效声音或动作结束时仍由 `Hear`、`FinishAction` 立即刷新 |
+| `AI/Services/BTS_WatchmanRefresh` | 挂在 `BT_Watchman` 最上层的选择器上。选中服务可调 `Interval`（0.1 秒）和 `Random Deviation`（0 秒）。近处和关键行为按服务节奏检查目标与路径上的门，普通巡逻按[距离和可见性分档](WatchmanPerformance.md)。暂停行为树时停止周期刷新。`Hear`、`FinishAction`、就绪事件和静听回调只更新目标与黑板，不额外发起门的通行检查 |
 | `AI/Tasks` | 选点、巡逻倾听和两种能力之外，`BTT_WatchmanListenAtImpact` 在抵达后启动调查静听，`BTT_WatchmanAbandonImpact` 处理无法到达的落点 |
 | `Abilities/GA_WatchmanWarn` 与 `Abilities/GA_WatchmanExecute` | 打开事件图查看等待通知、播放蒙太奇、结算以及中断时结束能力的连线 |
 | `Animations/AM_WatchmanWarn` | 保留单帧 `Watchman Baton Impact`，决定敲响、宽限期与回声的起点 |
